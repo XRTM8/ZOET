@@ -20,8 +20,8 @@ android {
         applicationId "com.krmzi.app"
         minSdk 24
         targetSdk 34
-        versionCode 44
-        versionName "3.7.4"
+        versionCode 45
+        versionName "4.0.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -39,7 +39,8 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.stableRelease
         }

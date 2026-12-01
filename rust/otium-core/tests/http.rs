@@ -11,6 +11,7 @@ struct Server {
     port: u16,
     directory: std::path::PathBuf,
 }
+
 impl Server {
     fn start() -> Self {
         let port = TcpListener::bind("127.0.0.1:0")
@@ -46,14 +47,15 @@ impl Server {
         }
         server
     }
-    fn request(&self, target: &str) -> String {
+
+    fn request(&self, target: &str, extra_headers: &str) -> String {
         let mut socket = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         write!(
             socket,
-            "GET {target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            "GET {target} HTTP/1.1\r\nHost: localhost\r\n{extra_headers}Connection: close\r\n\r\n"
         )
         .unwrap();
         let mut bytes = Vec::new();
@@ -61,6 +63,7 @@ impl Server {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 }
+
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -72,29 +75,43 @@ impl Drop for Server {
 #[test]
 fn rust_host_serves_health_and_wasm_without_node() {
     let server = Server::start();
-    let health = server.request("/api/health");
+    let health = server.request("/api/health", "");
     assert!(health.starts_with("HTTP/1.1 200"));
     assert!(health.contains("\"engine\":\"rust\""));
-    let wasm = server.request("/test.wasm");
+    assert!(health.contains("\"provider\":\"cinemana\""));
+    let wasm = server.request("/test.wasm", "");
     assert!(wasm.contains("Content-Type: application/wasm"));
     assert!(wasm.contains("Content-Length: 8"));
-    let html = server.request("/");
+    let html = server.request("/", "");
     assert!(html.contains("<title>Rust host</title>"));
 }
+
 #[test]
-fn rust_host_rejects_arbitrary_upstreams_before_network_io() {
+fn rust_host_rejects_arbitrary_upstreams_and_restricts_cors() {
     let server = Server::start();
     for target in [
         "/api/series/detail?url=https%3A%2F%2Flocalhost%2Fadmin",
-        "/api/episode/detail?url=https%3A%2F%2Fkrmzi.org.attacker.test%2Fepisode%2F1",
+        "/api/episode/detail?url=not-cinemana",
         "/api/cinemana?path=..%2Fadmin",
     ] {
-        let result = server.request(target);
+        let result = server.request(target, "Origin: https://evil.example\r\n");
         assert!(result.starts_with("HTTP/1.1 400"), "{target}: {result}");
         assert!(result.contains("\"isSuccess\":false"));
+        assert!(!result.contains("Access-Control-Allow-Origin: *"));
+        assert!(!result.contains("Access-Control-Allow-Private-Network"));
+        assert!(!result.contains("evil.example"));
     }
-    assert!(server.request("/api/unknown").starts_with("HTTP/1.1 404"));
+    let local_origin = format!("Origin: http://127.0.0.1:{}\r\n", server.port);
+    let ok = server.request("/api/health", &local_origin);
+    assert!(ok.contains(&format!(
+        "Access-Control-Allow-Origin: http://127.0.0.1:{}",
+        server.port
+    )));
+    assert!(server.request("/api/unknown", "").starts_with("HTTP/1.1 404"));
     assert!(server
-        .request("/api/media?url=https%3A%2F%2F127.0.0.1%2Fsecret")
+        .request("/missing-asset.js", "")
+        .starts_with("HTTP/1.1 404"));
+    assert!(server
+        .request("/api/media?url=https%3A%2F%2F127.0.0.1%2Fsecret", "")
         .starts_with("HTTP/1.1 502"));
 }

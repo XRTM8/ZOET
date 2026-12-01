@@ -441,7 +441,7 @@ pub fn slug_from_url(url: &str) -> Option<String> {
     {
         return None;
     }
-    let with_spaces = last_seg.replace('-', " ").replace('_', " ");
+    let with_spaces = last_seg.replace(['-', '_'], " ");
     Some(with_spaces)
 }
 
@@ -824,6 +824,7 @@ pub fn match_episode_cross_season(
     None
 }
 
+#[allow(dead_code)]
 pub fn find_counterpart(item: &Value, candidates: &[Value]) -> Option<Value> {
     find_counterpart_with_edition(item, candidates, None)
 }
@@ -850,10 +851,10 @@ pub fn find_counterpart_with_edition(
         .into_iter()
         .filter(|candidate| {
             let ed_matches = edition(candidate) == desired_edition
-                || candidate["editions"].as_array().map_or(false, |eds| {
+                || candidate["editions"].as_array().is_some_and(|eds| {
                     eds.iter().any(|e| e.as_str() == Some(desired_edition))
                 })
-                || candidate["offers"].as_array().map_or(false, |offers| {
+                || candidate["offers"].as_array().is_some_and(|offers| {
                     offers.iter().any(|o| edition(o) == desired_edition)
                 });
             if !ed_matches {
@@ -941,15 +942,13 @@ pub fn find_counterpart_with_edition(
         })
         .collect();
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
 
-    if scored.len() >= 2 && item_year.is_empty() {
-        if scored[0].0 == scored[1].0 {
-            let y0 = field(&scored[0].1, "year");
-            let y1 = field(&scored[1].1, "year");
-            if !y0.is_empty() && !y1.is_empty() && y0 != y1 {
-                return None;
-            }
+    if scored.len() >= 2 && item_year.is_empty() && scored[0].0 == scored[1].0 {
+        let y0 = field(&scored[0].1, "year");
+        let y1 = field(&scored[1].1, "year");
+        if !y0.is_empty() && !y1.is_empty() && y0 != y1 {
+            return None;
         }
     }
 
@@ -994,7 +993,7 @@ mod tests {
             find_counterpart(&original, &[dubbed.clone(), alternate]).unwrap()["url"],
             "cinemana:1320095"
         );
-        assert!(find_counterpart(&original, &[dubbed.clone()]).is_none());
+        assert!(find_counterpart(&original, std::slice::from_ref(&dubbed)).is_none());
         assert_eq!(
             find_counterpart_with_edition(&original, &[dubbed], Some("dubbed")).unwrap()["url"],
             "cinemana:3129341"

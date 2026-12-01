@@ -461,7 +461,7 @@ pub fn fallback_variants(raw: &str, parsed: &ParsedQuery) -> Vec<String> {
 
     // Arabic bare-alif / ta-marbuta flip OR full hamza strip
     let stripped_ar = normalize_text(&parsed.core);
-    if stripped_ar != parsed.core && stripped_ar.chars().any(|c| !c.is_ascii()) {
+    if stripped_ar != parsed.core && !stripped_ar.is_ascii() {
         push_variant(stripped_ar);
     }
     if parsed.core.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
@@ -498,8 +498,8 @@ fn damerau_within(a: &str, b: &str, max_dist: usize) -> Option<usize> {
     for (i, row) in dp.iter_mut().enumerate() {
         row[0] = i;
     }
-    for j in 0..=n {
-        dp[0][j] = j;
+    for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
+        *cell = j;
     }
     for i in 1..=m {
         for j in 1..=n {
@@ -750,7 +750,7 @@ pub fn local_matches(
             (s >= 1_400).then(|| (s, item.clone()))
         })
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     scored.into_iter().take(limit).map(|(_, item)| item).collect()
 }
 

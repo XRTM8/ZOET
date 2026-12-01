@@ -1,26 +1,37 @@
 //! JNI is deliberately a thin boundary; provider work and response ownership live in Rust.
-use super::*;
+use crate::{engine, runtime, StreamBody};
 use jni::{
     objects::{JObject, JString},
     sys::{jbyteArray, jint, jlong, jstring},
     JNIEnv,
 };
-use std::sync::atomic::{AtomicI64, Ordering};
+use serde_json::json;
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
+};
 
 struct LiveStream {
     body: StreamBody,
     touched: Instant,
 }
 type Streams = HashMap<i64, Arc<Mutex<LiveStream>>>;
+
 fn streams() -> &'static Mutex<Streams> {
     static STREAMS: OnceLock<Mutex<Streams>> = OnceLock::new();
     STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
 }
-fn string(env: &mut JNIEnv, input: &JString) -> Result<String> {
+
+fn string(env: &mut JNIEnv, input: &JString) -> Result<String, String> {
     env.get_string(input)
         .map(|s| s.into())
         .map_err(|_| "Invalid Java string".into())
 }
+
 fn output(env: &mut JNIEnv, text: String) -> jstring {
     env.new_string(text)
         .map(|s| s.into_raw())
@@ -39,8 +50,8 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_request(
     }));
     let text = match result {
         Ok(Ok(text)) => text,
-        Ok(Err(error)) => json!({"error":error,"isSuccess":false}).to_string(),
-        Err(_) => json!({"error":"Native engine error","isSuccess":false}).to_string(),
+        Ok(Err(error)) => json!({"error": error, "isSuccess": false}).to_string(),
+        Err(_) => json!({"error": "Native engine error", "isSuccess": false}).to_string(),
     };
     output(&mut env, text)
 }
@@ -55,8 +66,9 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_open(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let url = string(&mut env, &url)?;
         let range = string(&mut env, &range)?;
-        let response = runtime()
-            .block_on(engine().open(&url, if range.is_empty() { None } else { Some(&range) }))?;
+        let response = runtime().block_on(
+            engine().open(&url, if range.is_empty() { None } else { Some(&range) }),
+        )?;
         let mut streams = streams().lock().unwrap_or_else(|e| e.into_inner());
         streams.retain(|_, entry| {
             entry
@@ -69,7 +81,13 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_open(
         }
         static NEXT: AtomicI64 = AtomicI64::new(1);
         let handle = NEXT.fetch_add(1, Ordering::Relaxed);
-        let metadata=json!({"handle":handle,"status":response.status,"mime":response.mime,"headers":response.headers}).to_string();
+        let metadata = json!({
+            "handle": handle,
+            "status": response.status,
+            "mime": response.mime,
+            "headers": response.headers
+        })
+        .to_string();
         streams.insert(
             handle,
             Arc::new(Mutex::new(LiveStream {
@@ -79,7 +97,24 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_open(
         );
         Ok::<_, String>(metadata)
     }));
-    let text=match result {Ok(Ok(text))=>text,Ok(Err(error))=>json!({"handle":0,"status":502,"mime":"text/plain","headers":{"Cache-Control":"no-store"},"error":error}).to_string(),Err(_)=>json!({"handle":0,"status":502,"mime":"text/plain","error":"Native stream error"}).to_string()};
+    let text = match result {
+        Ok(Ok(text)) => text,
+        Ok(Err(error)) => json!({
+            "handle": 0,
+            "status": 502,
+            "mime": "text/plain",
+            "headers": {"Cache-Control": "no-store"},
+            "error": error
+        })
+        .to_string(),
+        Err(_) => json!({
+            "handle": 0,
+            "status": 502,
+            "mime": "text/plain",
+            "error": "Native stream error"
+        })
+        .to_string(),
+    };
     output(&mut env, text)
 }
 

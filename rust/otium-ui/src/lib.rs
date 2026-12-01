@@ -6,6 +6,10 @@ mod gamepad;
 mod icons;
 mod player;
 mod search;
+mod state;
+mod subtitles;
+mod tv_nav;
+mod updater;
 
 use wasm_bindgen::prelude::*;
 
@@ -20,6 +24,7 @@ pub fn start() {
             node.set_text_content(Some("تعذّر تشغيل الواجهة. أعد فتح التطبيق."));
         }
     }));
+    updater::init_progress_hook();
     app::init();
     player::init();
     gamepad::init();

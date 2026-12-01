@@ -1,15 +1,11 @@
-//! Strongly typed domain models for ZOET media items, episodes, streams, and subtitles.
+//! Strongly typed domain models for ZOET Cinemana media items, episodes, streams, and subtitles.
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProviderKind {
-    #[serde(rename = "krmzi")]
-    Krmzi,
     #[serde(rename = "cinemana")]
     Cinemana,
-    #[serde(rename = "all")]
-    All,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,61 +14,53 @@ pub enum MediaKind {
     Series,
     #[serde(rename = "movie")]
     Movie,
+    #[serde(rename = "episode")]
+    Episode,
 }
 
-/// A media item displayed in the catalogue or search grid
+/// A normalized media card displayed in catalogue, search, or episode lists.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MediaCard {
     pub url: String,
     pub title: String,
+    pub ar_title: String,
+    pub en_title: String,
+    pub other_title: String,
     pub thumbnail: String,
+    pub artwork: String,
+    pub series_title: String,
     pub source: ProviderKind,
+    pub aliases: Vec<String>,
+    pub edition: String,
+    pub media_type: String,
     #[serde(rename = "type")]
-    pub kind: MediaKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub year: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rating: Option<String>,
+    pub kind: String,
+    pub year: String,
+    pub rating: String,
+    pub series_url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub episode_num: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub season: String,
 }
 
-/// A playable video stream source (direct MP4, HLS, or embed)
+/// A playable video stream source (direct MP4 or HLS).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StreamSource {
-    pub label: String,
+    pub quality: String,
     pub url: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quality: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mirror_id: Option<String>,
-    #[serde(default)]
-    pub is_hls: bool,
+    pub provider: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub stream_type: Option<String>,
 }
 
-/// An external or embedded subtitle track
+/// An external subtitle track.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubtitleTrack {
     pub label: String,
     pub lang: String,
     pub url: String,
-}
-
-/// Detailed episode information including playable streams and subtitles
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EpisodeDetail {
-    pub url: String,
-    pub title: String,
-    #[serde(rename = "seriesTitle")]
-    pub series_title: String,
-    #[serde(rename = "episodeNum")]
-    pub episode_num: String,
-    pub season: String,
-    #[serde(rename = "seriesUrl")]
-    pub series_url: String,
-    pub artwork: String,
-    #[serde(rename = "directStreams", default)]
-    pub direct_streams: Vec<StreamSource>,
-    #[serde(default)]
-    pub servers: Vec<StreamSource>,
-    #[serde(default)]
-    pub subtitles: Vec<SubtitleTrack>,
 }

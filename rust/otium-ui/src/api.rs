@@ -7,8 +7,6 @@ use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, AbortSignal, Request, RequestCache, RequestInit, Response};
 
-/// A listener must live until fetch finishes, then be removed from its caller's
-/// signal. Dropping a player request never leaves an unbounded network request.
 struct AbortLink {
     signal: AbortSignal,
     listener: Closure<dyn FnMut()>,
@@ -35,8 +33,6 @@ fn encoded(value: &str) -> String {
 }
 
 // Cinemana's public web client encodes a UTF-8 keyword as unpadded Base64URL.
-// A plaintext keyword is accepted by the endpoint but silently returns the
-// unfiltered catalogue, making successful HTTP responses misleading.
 fn search_keyword(value: &str) -> String {
     URL_SAFE_NO_PAD.encode(value.as_bytes())
 }
@@ -98,7 +94,9 @@ async fn request(url: &str, signal: Option<&AbortSignal>) -> Result<Value, Strin
     options.set_cache(RequestCache::NoStore);
     options.set_signal(Some(&controller.signal()));
     let resolved_url = if url.starts_with("/api/") {
-        if let Some(custom) = crate::dom::storage("zoet_server_url").or_else(|| crate::dom::storage("otium_server_url")) {
+        if let Some(custom) =
+            crate::dom::storage("zoet_server_url").or_else(|| crate::dom::storage("otium_server_url"))
+        {
             let clean = custom.trim().trim_end_matches('/');
             if !clean.is_empty() {
                 format!("{clean}{url}")
@@ -157,28 +155,6 @@ pub async fn request_json(url: &str, signal: Option<&AbortSignal>) -> Result<Val
     request(url, signal).await
 }
 
-pub async fn fetch_text(url: &str) -> Result<String, String> {
-    let window = web_sys::window().ok_or_else(|| "المتصفح غير متاح".to_owned())?;
-    let resp_value = JsFuture::from(window.fetch_with_str(url))
-        .await
-        .map_err(|_| "تعذر الاتصال بالرابط".to_owned())?;
-    let resp = resp_value
-        .dyn_into::<Response>()
-        .map_err(|_| "استجابة غير صالحة".to_owned())?;
-    if !resp.ok() {
-        return Err(format!("المصدر غير متاح ({})", resp.status()));
-    }
-    let body = JsFuture::from(
-        resp.text()
-            .map_err(|_| "تعذر قراءة الاستجابة".to_owned())?,
-    )
-    .await
-    .map_err(|_| "تعذر قراءة الاستجابة".to_owned())?
-    .as_string()
-    .unwrap_or_default();
-    Ok(body)
-}
-
 async fn cinemana_request(path: &str, signal: Option<&AbortSignal>) -> Result<Value, String> {
     request(&format!("/api/cinemana?path={}", encoded(path)), signal).await
 }
@@ -208,6 +184,40 @@ fn title(item: &Value) -> String {
     }
 }
 
+fn extract_genres(item: &Value) -> Vec<String> {
+    let mut genres = Vec::new();
+    if let Some(cats) = item["categories"].as_array() {
+        for cat in cats {
+            let name = if let Some(s) = cat.as_str() {
+                s.trim().to_owned()
+            } else {
+                first_text(cat, &["ar_title", "en_title", "name", "title"])
+            };
+            if !name.is_empty() && !genres.contains(&name) {
+                genres.push(name);
+            }
+        }
+    }
+    genres
+}
+
+fn extract_actors(item: &Value) -> Vec<String> {
+    let mut actors = Vec::new();
+    if let Some(arr) = item["actors"].as_array() {
+        for actor in arr.iter().take(10) {
+            let name = if let Some(s) = actor.as_str() {
+                s.trim().to_owned()
+            } else {
+                first_text(actor, &["name", "ar_name", "en_name", "title"])
+            };
+            if !name.is_empty() && !actors.contains(&name) {
+                actors.push(name);
+            }
+        }
+    }
+    actors
+}
+
 fn card(item: &Value) -> Value {
     let movie = text(item, "kind") == "1"
         || text(item, "mediaType") == "movie"
@@ -221,13 +231,14 @@ fn card(item: &Value) -> Value {
             aliases.push(val);
         }
     }
-    json!({
+    let genres = extract_genres(item);
+    let mut obj = json!({
         "url": format!("cinemana:{}", text(item, "nb")),
         "title": primary_title,
         "ar_title": text(item, "ar_title"),
         "en_title": text(item, "en_title"),
         "other_title": text(item, "other_title"),
-        "thumbnail": first_text(item, &["imgObjUrl", "imgMediumThumbObjUrl", "imgThumbObjUrl"]),
+        "thumbnail": artwork(item),
         "artwork": artwork(item),
         "seriesTitle": primary_title,
         "source": "cinemana",
@@ -238,13 +249,20 @@ fn card(item: &Value) -> Value {
         "year": text(item, "year"),
         "rating": text(item, "stars"),
         "seriesUrl": if movie { String::new() } else { format!("cinemana:{}", root_id(item)) }
-    })
+    });
+    if !genres.is_empty() {
+        obj["genres"] = json!(genres);
+    }
+    obj
 }
 
 fn paginated(items: Vec<Value>, page: u32, key: &str, size: usize) -> Value {
     let has_next = items.len() >= size;
-    let mut result =
-        json!({"page":page,"hasNext":has_next,"nextPage":if has_next {Some(page+1)} else {None}});
+    let mut result = json!({
+        "page": page,
+        "hasNext": has_next,
+        "nextPage": if has_next { Some(page + 1) } else { None }
+    });
     result[key] = Value::Array(items);
     result
 }
@@ -252,36 +270,18 @@ fn paginated(items: Vec<Value>, page: u32, key: &str, size: usize) -> Value {
 pub async fn call(
     endpoint: &str,
     params: &[(&str, String)],
-    source: Option<&str>,
+    _source: Option<&str>,
 ) -> Result<Value, String> {
-    call_with_signal(endpoint, params, source, None).await
+    call_with_signal(endpoint, params, None, None).await
 }
 
-/// Provider calls share one contract on Web and Android. All native work runs
-/// through the same-origin Rust API; this client never synchronously calls JNI.
 pub async fn call_with_signal(
     endpoint: &str,
     params: &[(&str, String)],
-    source: Option<&str>,
+    _source: Option<&str>,
     signal: Option<&AbortSignal>,
 ) -> Result<Value, String> {
     let url = parameter(params, "url");
-    if source == Some("krmzi") && !url.starts_with("cinemana:") {
-        let query = params
-            .iter()
-            .map(|(key, value)| format!("{}={}", encoded(key), encoded(value)))
-            .collect::<Vec<_>>()
-            .join("&");
-        return request(
-            &format!(
-                "{endpoint}{}{}",
-                if query.is_empty() { "" } else { "?" },
-                query
-            ),
-            signal,
-        )
-        .await;
-    }
     let page = parameter(params, "page")
         .parse::<u32>()
         .unwrap_or(1)
@@ -307,8 +307,12 @@ pub async fn call_with_signal(
                 return Err("سينمانا غير متاح على اتصالك الحالي".to_owned());
             }
             Ok(json!({
-                "series":series.map(|data|paginated(rows(&data).iter().map(card).collect(),page,"series",24)).unwrap_or(json!({"series":[],"page":page,"error":"cinemana_unavailable"})),
-                "episodes":movies.map(|data|paginated(rows(&data).iter().map(card).collect(),page,"episodes",24)).unwrap_or(json!({"episodes":[],"page":page,"error":"cinemana_unavailable"}))
+                "series": series
+                    .map(|data| paginated(rows(&data).iter().map(card).collect(), page, "series", 24))
+                    .unwrap_or(json!({"series": [], "page": page, "error": "cinemana_unavailable"})),
+                "episodes": movies
+                    .map(|data| paginated(rows(&data).iter().map(card).collect(), page, "episodes", 24))
+                    .unwrap_or(json!({"episodes": [], "page": page, "error": "cinemana_unavailable"}))
             }))
         }
         "/api/series" | "/api/episodes" => {
@@ -337,7 +341,7 @@ pub async fn call_with_signal(
                 .collect::<String>();
             if query.is_empty() {
                 return Ok(
-                    json!({"query":"","page":page,"results":[],"hasNext":false,"nextPage":null}),
+                    json!({"query": "", "page": page, "results": [], "hasNext": false, "nextPage": null}),
                 );
             }
             let parsed = search::parse_query(&query);
@@ -414,6 +418,11 @@ pub async fn call_with_signal(
             let mut result = card(&info);
             result["poster"] = json!(artwork(&info));
             result["story"] = json!(first_text(&info, &["ar_content", "en_content"]));
+            result["duration"] = json!(first_text(&info, &["duration", "time"]));
+            let actors = extract_actors(&info);
+            if !actors.is_empty() {
+                result["actors"] = json!(actors);
+            }
             if series {
                 let mut episodes: Vec<Value> = rows(&data)
                     .iter()
@@ -444,19 +453,36 @@ pub async fn call_with_signal(
                     || text(&info, "type") == "movie"
                     || (text(&info, "rootSeries") == "0" && text(&info, "kind") != "2");
                 result["type"] = json!("episode");
-                result["mediaType"] = if is_movie { json!("movie") } else { json!("series") };
+                result["mediaType"] = if is_movie {
+                    json!("movie")
+                } else {
+                    json!("series")
+                };
                 if is_movie {
                     result["seriesUrl"] = json!("");
                 }
-                let streams:Vec<Value> = rows(&data).iter().filter_map(|file| {
-                    let container = text(file,"container").to_lowercase();
-                    let url = text(file,"videoUrl");
-                    if !url.starts_with("https://") || !["mp4","m3u8","hls"].contains(&container.as_str()) {return None;}
-                    let quality = first_text(file,&["resolution"]);
-                    let mut stream = json!({"quality":if quality.is_empty(){"تلقائي"} else {&quality},"url":url,"provider":"cinemana"});
-                    if container == "m3u8" || container == "hls" {stream["type"] = json!("hls");}
-                    Some(stream)
-                }).collect();
+                let streams: Vec<Value> = rows(&data)
+                    .iter()
+                    .filter_map(|file| {
+                        let container = text(file, "container").to_lowercase();
+                        let url = text(file, "videoUrl");
+                        if !url.starts_with("https://")
+                            || !["mp4", "m3u8", "hls"].contains(&container.as_str())
+                        {
+                            return None;
+                        }
+                        let quality = first_text(file, &["resolution"]);
+                        let mut stream = json!({
+                            "quality": if quality.is_empty() { "تلقائي" } else { &quality },
+                            "url": url,
+                            "provider": "cinemana"
+                        });
+                        if container == "m3u8" || container == "hls" {
+                            stream["type"] = json!("hls");
+                        }
+                        Some(stream)
+                    })
+                    .collect();
                 if streams.is_empty() {
                     return Err("روابط سينمانا غير متاحة على شبكتك".to_owned());
                 }
@@ -475,7 +501,7 @@ pub async fn call_with_signal(
                             "en" => "English".to_owned(),
                             _ => text(track, "name"),
                         };
-                        Some(json!({"url":url,"lang":lang,"label":label}))
+                        Some(json!({ "url": url, "lang": lang, "label": label }))
                     })
                     .collect();
                 result["directStreams"] = json!(streams);

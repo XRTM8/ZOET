@@ -22,10 +22,13 @@ pub const DUBBED: &str = r#"<svg class="z-ico" viewBox="0 0 24 24" fill="none" s
 
 pub const SUBTITLES: &str = r#"<svg class="z-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 13.5h4M13.5 13.5H17M7 10.2h2.5M12 10.2h5"/></svg>"#;
 
+#[allow(dead_code)]
 pub const BOLT: &str = r#"<svg class="z-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2.5 5.5 13h6l-1 8.5L18.5 11h-6l.5-8.5Z"/></svg>"#;
 
+#[allow(dead_code)]
 pub const SWITCH: &str = r#"<svg class="z-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 4.5 20 8l-3.5 3.5M4 8h16"/><path d="M7.5 19.5 4 16l3.5-3.5M20 16H4"/></svg>"#;
 
+#[allow(dead_code)]
 pub const GAMEPAD: &str = r#"<svg class="z-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 6.5h10.4a4.2 4.2 0 0 1 4.1 3.4l.8 4.4a3 3 0 0 1-5.1 2.6l-2-1.9H9l-2 1.9a3 3 0 0 1-5.1-2.6l.8-4.4a4.2 4.2 0 0 1 4.1-3.4Z"/><path d="M8.5 10.2v3M7 11.7h3M15.2 11.2h.01M17.2 12.6h.01"/></svg>"#;
 
 pub const EMPTY_BOOKMARK: &str = r#"<svg class="z-ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.25A2.25 2.25 0 0 1 8.75 2h6.5a2.25 2.25 0 0 1 2.25 2.25v17.25l-5.5-3.6-5.5 3.6V4.25Z"/></svg>"#;

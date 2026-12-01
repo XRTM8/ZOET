@@ -941,8 +941,8 @@ video::cue { font-family: 'Tajawal', sans-serif; font-size: 90%; background: var
   display: flex;
   flex-direction: column;
   background: rgba(13, 16, 24, 0.94);
-  backdrop-filter: blur(36px) saturate(160%);
-  -webkit-backdrop-filter: blur(36px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
   border-radius: 22px 22px 0 0;
   padding: 14px 22px calc(20px + var(--safe-bottom));
   gap: 12px;
@@ -1962,9 +1962,9 @@ html[data-display='tv'] .series-edition-tab:focus {
   gap: 3px;
   padding: 5px;
   border-radius: 999px;
-  background: rgba(10, 12, 18, 0.82);
-  backdrop-filter: blur(32px) saturate(160%);
-  -webkit-backdrop-filter: blur(32px) saturate(160%);
+  background: rgba(10, 12, 18, 0.88);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 20px 48px rgba(0, 0, 0, 0.8);
   max-width: calc(100vw - 80px);
@@ -2032,9 +2032,9 @@ html[data-display='tv'] .series-edition-tab:focus {
   place-items: center;
   flex-shrink: 0;
   color: #d1d5db;
-  background: rgba(11, 13, 19, 0.74);
-  backdrop-filter: blur(28px) saturate(145%);
-  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  background: rgba(11, 13, 19, 0.84);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 46px rgba(0, 0, 0, 0.78);
   transition: color .18s ease, background .18s ease, transform .15s ease;
@@ -2441,16 +2441,20 @@ html[data-display='tv'] .series-edition-tab:focus {
 
 @supports (backdrop-filter: blur(1px)) {
   .top-nav {
-    backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(130%);
   }
   .sheet-panel {
-    backdrop-filter: blur(20px) saturate(120%);
+    backdrop-filter: blur(16px) saturate(120%);
   }
 }
 @supports (content-visibility: auto) {
   .series-tile {
     content-visibility: auto;
-    contain-intrinsic-size: auto 270px;
+    contain-intrinsic-size: 180px 300px;
+  }
+  .episode-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 76px;
   }
 }
 
@@ -2679,8 +2683,8 @@ html[data-display='desktop'] .sheet-panel {
   border-radius: 20px !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 32px 80px rgba(0, 0, 0, 0.85) !important;
-  background: rgba(15, 17, 24, 0.95) !important;
-  backdrop-filter: blur(32px) !important;
+  background: rgba(15, 17, 24, 0.96) !important;
+  backdrop-filter: blur(16px) !important;
 }
 html[data-display='desktop'] .sheet-content:has(.series-detail-hero) {
   display: grid !important;
@@ -4583,9 +4587,165 @@ html[data-display='tv'] .series-tile:focus .poster-frame,
 html[data-display='tv'] .episode-card:focus,
 html[data-display='tv'] .tv-nav-btn:focus,
 html[data-display='tv'] .source-option:focus,
+html[data-display='tv'] .filter-pill:focus,
+html[data-display='tv'] .filter-select:focus,
 html[data-display='tv'] .catalogue-tabs button:focus {
   outline: 2px solid var(--accent-crimson);
   outline-offset: 2px;
+}
+
+/* Catalog Filter Bar */
+.catalog-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.filter-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-subtle);
+}
+.filter-pill {
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.filter-pill:hover {
+  color: var(--text-main);
+}
+.filter-pill.active {
+  background: var(--accent-crimson);
+  color: #ffffff;
+}
+.filter-select {
+  appearance: none;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line-subtle);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.filter-select option {
+  background: #0c0e13;
+  color: #f4f5f3;
+}
+
+/* Poster & Episode Progress Bars */
+.poster-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+  z-index: 4;
+}
+.poster-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent-crimson);
+  border-radius: 0 2px 2px 0;
+}
+.ep-progress-track {
+  width: 100%;
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.ep-progress-fill {
+  height: 100%;
+  background: var(--accent-crimson);
+  border-radius: 999px;
+}
+
+/* Rich Details Metadata */
+.detail-genres-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+.detail-genre-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line-subtle);
+  color: var(--text-sub);
+  font-size: 11px;
+  font-weight: 600;
+}
+.detail-cast-line {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-sub);
+  margin: 4px 0 8px;
+}
+
+/* OTA Download Progress */
+.ota-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-subtle);
+}
+.ota-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.ota-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: var(--accent-crimson);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+/* Web Custom Server Settings */
+.web-server-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.server-input-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.server-url-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line-subtle);
+  color: var(--text-main);
+  font-size: 13px;
+  direction: ltr;
+}
+.server-status-msg {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-sub);
 }
 
 

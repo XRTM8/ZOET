@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.media.AudioManager
@@ -40,14 +41,23 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
 
 class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val TAG = "KrmziMainActivity"
         const val APP_URL = "https://appassets.androidplatform.net/assets/public/index.html"
-        const val FALLBACK_VERSION_NAME = "2.9.5"
-        const val FALLBACK_VERSION_CODE = 31L
+        const val FALLBACK_VERSION_NAME = "4.0.0"
+        const val FALLBACK_VERSION_CODE = 45L
+        const val EXPECTED_CERT_SHA256 = "2c6d74a5251577fcdfd8a9df651d52fb2641ff4ef1be6686c8266abed0a0cbf3"
+        const val MAX_UPDATE_BYTES = 200L * 1024L * 1024L
+        val TRUSTED_UPDATE_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "github-releases.githubusercontent.com"
+        )
     }
 
     private lateinit var webView: WebView
@@ -272,10 +282,14 @@ class MainActivity : AppCompatActivity() {
                         setDataAndType(uri, "video/*")
                         putExtra(Intent.EXTRA_TITLE, title)
                         putExtra("title", title)
-                        // Headers for VLC / MX Player and general external players
+                        val referer = if ((uri.host ?: "").contains("shabakaty.com", ignoreCase = true)) {
+                            "https://cinemana.shabakaty.com/"
+                        } else {
+                            "https://ok.ru/"
+                        }
                         val headers = arrayOf(
                             "User-Agent", "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-                            "Referer", "https://ok.ru/"
+                            "Referer", referer
                         )
                         putExtra("headers", headers)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -293,42 +307,60 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openDownloadUrl(downloadUrl: String) {
-            downloadAndInstall(downloadUrl)
+            downloadAndInstall(downloadUrl, "")
         }
 
         @JavascriptInterface
         fun downloadAndInstall(downloadUrl: String) {
+            downloadAndInstall(downloadUrl, "")
+        }
+
+        @JavascriptInterface
+        fun downloadAndInstall(downloadUrl: String, expectedSha256: String) {
             runOnUiThread {
                 try {
+                    if (!isTrustedUpdateUrl(downloadUrl)) {
+                        Toast.makeText(this@MainActivity, "رابط التحديث غير موثوق", Toast.LENGTH_SHORT).show()
+                        return@runOnUiThread
+                    }
                     val uri = Uri.parse(downloadUrl)
-                    if (uri.scheme != "https" && uri.scheme != "http") return@runOnUiThread
 
-                    if (!downloadUrl.endsWith(".apk", ignoreCase = true)) {
+                    if (!(uri.path ?: "").endsWith(".apk", ignoreCase = true)) {
                         startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         })
                         return@runOnUiThread
                     }
 
-                    Toast.makeText(this@MainActivity, "جارٍ تنزيل التحديث والتثبيت...", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "جارٍ تنزيل التحديث والتحقق منه...", Toast.LENGTH_LONG).show()
+                    val cleanSha = expectedSha256.trim().removePrefix("sha256:").lowercase()
 
                     Thread {
+                        var finalConn: HttpURLConnection? = null
+                        val updateFile = File(cacheDir, "zoet-update.apk")
                         try {
                             var currentUrl = downloadUrl
-                            var finalConn: HttpURLConnection? = null
                             var redirects = 0
                             while (redirects < 5) {
+                                if (!isTrustedUpdateUrl(currentUrl)) {
+                                    throw SecurityException("Untrusted update redirect")
+                                }
                                 val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                                     connectTimeout = 15_000
                                     readTimeout = 60_000
-                                    instanceFollowRedirects = true
+                                    instanceFollowRedirects = false
                                     setRequestProperty("User-Agent", "ZOET-Android")
                                 }
                                 val code = conn.responseCode
                                 if (code in 300..399) {
-                                    val location = conn.getHeaderField("Location") ?: break
-                                    currentUrl = location
+                                    val location = conn.getHeaderField("Location")
+                                    if (location.isNullOrBlank()) {
+                                        conn.disconnect()
+                                        break
+                                    }
+                                    val resolved = URL(URL(currentUrl), location).toString()
                                     conn.disconnect()
+                                    currentUrl = resolved
                                     redirects++
                                 } else {
                                     finalConn = conn
@@ -338,32 +370,124 @@ class MainActivity : AppCompatActivity() {
 
                             val conn = finalConn
                             if (conn != null && conn.responseCode in 200..299) {
-                                val updateFile = File(cacheDir, "zoet-update.apk")
+                                val totalBytes = conn.contentLengthLong
+                                if (totalBytes > MAX_UPDATE_BYTES) {
+                                    throw SecurityException("APK exceeds maximum allowed size")
+                                }
                                 if (updateFile.exists()) updateFile.delete()
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                var downloaded = 0L
+                                var lastPercent = -1
                                 conn.inputStream.use { input ->
                                     updateFile.outputStream().use { output ->
-                                        input.copyTo(output)
+                                        val buf = ByteArray(16384)
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n <= 0) break
+                                            downloaded += n
+                                            if (downloaded > MAX_UPDATE_BYTES) {
+                                                throw SecurityException("APK stream exceeded maximum allowed size")
+                                            }
+                                            digest.update(buf, 0, n)
+                                            output.write(buf, 0, n)
+                                            if (totalBytes > 0) {
+                                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                                if (pct != lastPercent && (pct % 5 == 0 || pct == 100)) {
+                                                    lastPercent = pct
+                                                    reportUpdateProgress(pct)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
+                                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                                if (cleanSha.length == 64 && !actualSha.equals(cleanSha, ignoreCase = true)) {
+                                    updateFile.delete()
+                                    runOnUiThread {
+                                        reportUpdateProgress(-1)
+                                        Toast.makeText(this@MainActivity, "فشل التحقق من سلامة ملف التحديث (SHA-256)", Toast.LENGTH_LONG).show()
+                                    }
+                                    return@Thread
+                                }
+                                if (!verifyApkCertificate(updateFile)) {
+                                    updateFile.delete()
+                                    runOnUiThread {
+                                        reportUpdateProgress(-1)
+                                        Toast.makeText(this@MainActivity, "توقيع ملف التحديث غير مطابق للشهادة المعتمدة", Toast.LENGTH_LONG).show()
+                                    }
+                                    return@Thread
+                                }
                                 runOnUiThread {
+                                    reportUpdateProgress(100)
                                     installApkFile(updateFile)
                                 }
                             } else {
                                 runOnUiThread {
-                                    fallbackBrowserDownload(downloadUrl)
+                                    reportUpdateProgress(-1)
+                                    fallbackBrowserDownload("https://github.com/XRTM8/ZOET/releases/latest")
                                 }
                             }
                         } catch (e: Exception) {
                             Log.e(TAG, "In-app download failed: ${e.message}", e)
+                            if (updateFile.exists()) updateFile.delete()
                             runOnUiThread {
-                                fallbackBrowserDownload(downloadUrl)
+                                reportUpdateProgress(-1)
+                                Toast.makeText(this@MainActivity, "تعذر تنزيل التحديث بشكل آمن", Toast.LENGTH_SHORT).show()
                             }
+                        } finally {
+                            finalConn?.disconnect()
                         }
                     }.start()
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to launch download URL: ${e.message}")
                 }
             }
+        }
+    }
+
+    private fun isTrustedUpdateUrl(rawUrl: String): Boolean {
+        return try {
+            val uri = Uri.parse(rawUrl.trim())
+            val host = uri.host?.lowercase() ?: return false
+            uri.scheme.equals("https", ignoreCase = true) &&
+                TRUSTED_UPDATE_HOSTS.any { host == it || host.endsWith(".$it") }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun reportUpdateProgress(percent: Int) {
+        runOnUiThread {
+            if (::webView.isInitialized && !isDestroyed) {
+                webView.evaluateJavascript("if (window.zoetUpdateProgress) window.zoetUpdateProgress($percent);", null)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkCertificate(file: File): Boolean {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val info = packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: return false
+            if (info.packageName != packageName) return false
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners
+            } else {
+                info.signatures
+            } ?: return false
+            signatures.any { sig ->
+                val sha = MessageDigest.getInstance("SHA-256")
+                    .digest(sig.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+                sha.equals(EXPECTED_CERT_SHA256, ignoreCase = true)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "APK signature check failed: ${e.message}")
+            false
         }
     }
 
@@ -596,7 +720,7 @@ class MainActivity : AppCompatActivity() {
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.builtInZoomControls = false
         settings.displayZoomControls = false
         settings.setSupportZoom(false)
@@ -619,11 +743,10 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
 
-        // Cookies are required by several embedded video providers.
         try {
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
-            cookieManager.setAcceptThirdPartyCookies(webView, true)
+            cookieManager.setAcceptThirdPartyCookies(webView, false)
         } catch (e: Exception) {
             Log.w(TAG, "Cookie configuration failed: ${e.message}")
         }
@@ -782,11 +905,14 @@ class MainActivity : AppCompatActivity() {
                     return false
                 }
 
-                // Block external app intent schemes and store redirects
+                // Block external app intent schemes and unsafe URIs
                 if (url.startsWith("intent:") ||
                     url.startsWith("market:") ||
                     url.startsWith("tg:") ||
-                    url.startsWith("whatsapp:")
+                    url.startsWith("whatsapp:") ||
+                    url.startsWith("tel:") ||
+                    url.startsWith("sms:") ||
+                    url.startsWith("data:")
                 ) {
                     return true
                 }
@@ -847,9 +973,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun corsHeaders(): MutableMap<String, String> = mutableMapOf(
-        "Access-Control-Allow-Origin" to "*",
-        "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers" to "*",
+        "Access-Control-Allow-Origin" to "https://appassets.androidplatform.net",
+        "Access-Control-Allow-Methods" to "GET, OPTIONS",
+        "Access-Control-Allow-Headers" to "Content-Type, Range",
         "Cache-Control" to "no-store",
         "X-Krmzi-Native" to "1"
     )

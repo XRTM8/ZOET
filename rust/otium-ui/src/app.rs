@@ -1,186 +1,74 @@
-use crate::{api, catalogue, dom::*, icons, player, search};
-use gloo_timers::callback::Timeout;
-use js_sys::{Function, Reflect};
-use serde_json::{json, Value};
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
+use crate::{
+    api, catalogue,
+    dom::*,
+    icons, player, search,
+    state::{
+        apply_catalog_filters, clear_recent_searches, episode_progress_pct, read_records,
+        save_recent_search, upsert_history, Listing, Page, State, STATE,
+    },
+    tv_nav, updater,
 };
+use gloo_timers::callback::Timeout;
+use js_sys::Reflect;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent};
 
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-#[derive(Default)]
-struct Page {
-    items: Vec<Value>,
-    next: Option<u32>,
-    failed: bool,
-}
-#[derive(Default)]
-struct Listing {
-    pages: HashMap<String, Page>,
-    generation: u64,
-    pending: usize,
-    abort: Option<AbortController>,
-    query: String,
-    source: String,
-    needs_refresh: bool,
-    auto_expanded: bool,
-}
-struct State {
-    view: String,
-    last_catalog_view: String,
-    source: String,
-    main: Listing,
-    search: Listing,
-    series: Vec<Value>,
-    context: Value,
-    history: Vec<Value>,
-    favorites: Vec<Value>,
-    recent_searches: Vec<String>,
-    search_kind: String,
-    sheet_generation: u64,
-    sheet_origin: Option<HtmlElement>,
-    search_timer: Option<Timeout>,
-    history_saved: f64,
-    library_mode: String,
-    cinemana_available: Option<bool>,
-    preferred_season: Option<String>,
-}
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            view: "series".into(),
-            last_catalog_view: "series".into(),
-            source: "cinemana".into(),
-            main: Listing::default(),
-            search: Listing::default(),
-            series: vec![],
-            context: Value::Null,
-            history: read_records("krmzi_hist"),
-            favorites: read_records("krmzi_favs"),
-            recent_searches: read_string_list("zoet_recent_searches"),
-            search_kind: "all".into(),
-            sheet_generation: 0,
-            sheet_origin: None,
-            search_timer: None,
-            history_saved: 0.,
-            library_mode: "hist".into(),
-            cinemana_available: None,
-            preferred_season: None,
-        }
-    }
-}
-thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
-fn read_records(key: &str) -> Vec<Value> {
-    storage(key)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-fn read_string_list(key: &str) -> Vec<String> {
-    storage(key)
-        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .take(8)
-        .collect()
-}
-fn save_recent_search(raw: &str) {
-    let trimmed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if trimmed.chars().count() < 2 {
-        return;
-    }
-    let trimmed_norm = search::normalize_text(&trimmed);
-    let updated = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        state
-            .recent_searches
-            .retain(|item| search::normalize_text(item) != trimmed_norm);
-        state.recent_searches.insert(0, trimmed.clone());
-        state.recent_searches.truncate(8);
-        state.recent_searches.clone()
-    });
-    if let Ok(json_str) = serde_json::to_string(&updated) {
-        store("zoet_recent_searches", &json_str);
-    }
-}
-fn clear_recent_searches() {
-    STATE.with(|state| state.borrow_mut().recent_searches.clear());
-    store("zoet_recent_searches", "[]");
-}
-pub fn source_name(source: &str) -> &str {
-    if source == "cinemana" {
-        "سينمانا"
-    } else {
-        "قرمزي"
-    }
-}
 pub fn notify(message: &str) {
     text("appToast", message);
     show("appToast", true);
     Timeout::new(3500, || show("appToast", false)).forget();
 }
+
+pub fn remote_focus_key(key: &str) {
+    tv_nav::remote_focus_key(key);
+}
+
 pub fn open_sheet(title: &str, markup: &str) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        if el("sheetBackdrop").class_list().contains("hidden") {
+        if is_hidden("sheetBackdrop") {
             s.sheet_origin = document().active_element().and_then(|e| e.dyn_into().ok());
         }
     });
     text("sheetTitle", title);
     html("sheetBody", markup);
     show("sheetBackdrop", true);
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    if is_tv {
-        // On TV, focus the primary action or first row, not the close button
-        if let Some(btn) = el("sheetBody")
-            .query_selector(".series-resume-btn, .sheet-row, .season-tab.active, .episode-card")
-            .ok()
-            .flatten()
+    if is_tv_mode() {
+        if let Some(btn) = try_el("sheetBody")
+            .and_then(|b| {
+                b.query_selector(".series-resume-btn, .sheet-row, .season-tab.active, .episode-card")
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|e| e.dyn_into::<HtmlElement>().ok())
         {
-            if let Ok(elem) = btn.dyn_into::<HtmlElement>() {
-                let _ = elem.focus();
-                return;
-            }
+            let _ = btn.focus();
+            return;
         }
         return;
     }
     focus("closeSheetBtn");
 }
+
 pub fn restore_focus() {
-    STATE.with(|s| {
+    let took = STATE.with(|s| {
         let mut s = s.borrow_mut();
         if let Some(origin) = s.sheet_origin.take() {
             let _ = origin.focus();
-            tv_scroll_into_view(&origin);
-            return;
+            tv_nav::tv_scroll_into_view(&origin);
+            return true;
         }
+        false
     });
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    if is_tv {
-        if let Some(card) = document()
-            .query_selector(".media-grid:not(.hidden) .series-tile")
-            .ok()
-            .flatten()
-        {
-            if let Ok(elem) = card.dyn_into::<HtmlElement>() {
-                let _ = elem.focus();
-                tv_scroll_into_view(&elem);
-            }
-        }
+    if !took {
+        let view = current_view();
+        tv_nav::restore_view_focus(&view);
     }
 }
+
 pub fn close_sheet() {
     player::sheet_closed();
     STATE.with(|s| {
@@ -189,10 +77,11 @@ pub fn close_sheet() {
         show("sheetBackdrop", false);
         if let Some(origin) = s.sheet_origin.take() {
             let _ = origin.focus();
-            tv_scroll_into_view(&origin);
+            tv_nav::tv_scroll_into_view(&origin);
         }
     });
 }
+
 pub fn known_series() -> Vec<Value> {
     STATE.with(|state| {
         let state = state.borrow();
@@ -202,12 +91,10 @@ pub fn known_series() -> Vec<Value> {
                 .into_iter()
                 .filter(|item| s(item, "type") == "series"),
         );
-        catalogue::merge(
-            &items,
-            &storage("otium_preferred_source").unwrap_or("cinemana".into()),
-        )
+        catalogue::merge(&items, "cinemana")
     })
 }
+
 pub fn episode_context(url: &str) -> Value {
     STATE.with(|state| {
         let s = state.borrow();
@@ -227,7 +114,7 @@ pub fn episode_context(url: &str) -> Value {
                     .find(|v| self::s(v, "url") == url)
                     .cloned()
             })
-            .unwrap_or(json!({"url":url}));
+            .unwrap_or(json!({"url": url}));
         let mut item = known;
         if s.context["episodes"]
             .as_array()
@@ -244,45 +131,37 @@ pub fn episode_context(url: &str) -> Value {
             }
             item["offers"] = s.context["offers"].clone();
         }
-        // Series context has current metadata/artwork; history has the newest
-        // position. Keep both when an episode is reopened from its own sheet.
-        if let Some(progress) = s
-            .history
-            .iter()
-            .find(|record| self::s(record, "url") == url)
-        {
-            for key in ["currentTime", "duration", "timestamp"] {
-                if !progress[key].is_null() {
-                    item[key] = progress[key].clone();
+        for record in &s.history {
+            if self::s(record, "url") == url {
+                for key in ["currentTime", "duration", "timestamp"] {
+                    if !record[key].is_null() {
+                        item[key] = record[key].clone();
+                    }
+                }
+                break;
+            }
+            if !self::s(&item, "seriesUrl").is_empty()
+                && self::s(record, "seriesUrl") == self::s(&item, "seriesUrl")
+            {
+                let ep_progress = &record["watchedEpisodes"][url];
+                if ep_progress.is_object() {
+                    for key in ["currentTime", "duration"] {
+                        if !ep_progress[key].is_null() {
+                            item[key] = ep_progress[key].clone();
+                        }
+                    }
                 }
             }
         }
         item
     })
 }
+
 pub fn save_player_history(item: &Value, time: f64, duration: f64) {
-    if time < 1. || !time.is_finite() || !duration.is_finite() {
-        return;
-    }
-    let now = js_sys::Date::now();
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        state.history_saved = now;
-        let mut record = stored_item(item);
-        record["currentTime"] = json!(time);
-        record["duration"] = json!(duration);
-        record["timestamp"] = json!(now);
-        let url = s(item, "url");
-        state.history.retain(|v| s(v, "url") != url);
-        state.history.insert(0, record);
-        state.history.truncate(60);
-        store(
-            "krmzi_hist",
-            &serde_json::to_string(&state.history).unwrap_or_default(),
-        );
-    });
+    upsert_history(item, time, duration);
     render_continue_strip();
 }
+
 fn format_clock(seconds: f64) -> String {
     let total = seconds.max(0.) as u64;
     let h = total / 3600;
@@ -294,8 +173,9 @@ fn format_clock(seconds: f64) -> String {
         format!("{m}:{s:02}")
     }
 }
+
 fn render_continue_strip() {
-    let Some(container) = document().get_element_by_id("continueStrip") else {
+    let Some(container) = try_el("continueStrip") else {
         return;
     };
     let (visible, html_markup) = STATE.with(|state| {
@@ -341,6 +221,7 @@ fn render_continue_strip() {
     let _ = container.class_list().toggle_with_force("hidden", !visible);
     container.set_inner_html(&html_markup);
 }
+
 pub fn is_favorite(item: &Value) -> bool {
     STATE.with(|state| {
         state
@@ -350,30 +231,7 @@ pub fn is_favorite(item: &Value) -> bool {
             .any(|v| s(v, "url") == s(item, "url"))
     })
 }
-fn stored_item(item: &Value) -> Value {
-    let mut record = json!({});
-    for key in [
-        "url",
-        "title",
-        "seriesTitle",
-        "seriesUrl",
-        "episodeNum",
-        "season",
-        "source",
-        "mediaType",
-        "aliases",
-        "year",
-        "edition",
-    ] {
-        if !item[key].is_null() {
-            record[key] = item[key].clone();
-        }
-    }
-    record["type"] = json!("episode");
-    record["thumbnail"] = item["artwork"].clone();
-    record["artwork"] = item["artwork"].clone();
-    record
-}
+
 pub fn toggle_favorite(item: &Value) {
     let exists = is_favorite(item);
     STATE.with(|state| {
@@ -381,7 +239,9 @@ pub fn toggle_favorite(item: &Value) {
         let url = s(item, "url");
         state.favorites.retain(|v| s(v, "url") != url);
         if !exists {
-            state.favorites.insert(0, stored_item(item));
+            state
+                .favorites
+                .insert(0, crate::state::stored_item(item));
         }
         store(
             "krmzi_favs",
@@ -394,33 +254,19 @@ pub fn toggle_favorite(item: &Value) {
         "أُضيف إلى المفضلة"
     });
 }
+
 fn list_items(list: &Listing) -> Vec<Value> {
-    let records = ["krmzi", "cinemana"]
-        .iter()
-        .flat_map(|source| {
-            list.pages
-                .get(*source)
-                .map(|page| page.items.clone())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>();
-    catalogue::merge(
-        &records,
-        &storage("otium_preferred_source").unwrap_or("cinemana".into()),
-    )
+    let records = list
+        .pages
+        .get("cinemana")
+        .map(|page| page.items.clone())
+        .unwrap_or_default();
+    catalogue::merge(&records, "cinemana")
 }
+
 fn local_search_pool(state: &State) -> Vec<Value> {
     let mut pool = Vec::new();
     let mut seen_urls = HashSet::new();
-    let allowed = |item: &Value| -> bool {
-        if state.source == "all" {
-            return true;
-        }
-        catalogue::provider(item) == state.source
-            || item["offers"]
-                .as_array()
-                .is_some_and(|arr| arr.iter().any(|o| catalogue::provider(o) == state.source))
-    };
     let sources = state
         .series
         .iter()
@@ -428,9 +274,6 @@ fn local_search_pool(state: &State) -> Vec<Value> {
         .chain(state.history.iter())
         .chain(state.favorites.iter());
     for item in sources {
-        if !allowed(item) {
-            continue;
-        }
         let u = s(item, "seriesUrl");
         let url = if u.is_empty() { s(item, "url") } else { u };
         if url.is_empty() || !seen_urls.insert(url) {
@@ -440,7 +283,12 @@ fn local_search_pool(state: &State) -> Vec<Value> {
     }
     pool
 }
-fn ranked_search_items(state: &State, raw_query: &str, allow_local_pre: bool) -> (Vec<Value>, usize, bool) {
+
+fn ranked_search_items(
+    state: &State,
+    raw_query: &str,
+    allow_local_pre: bool,
+) -> (Vec<Value>, usize, bool) {
     let parsed = search::parse_query(raw_query);
     let variants = search::fallback_variants(raw_query, &parsed);
     let mut items = list_items(&state.search);
@@ -462,22 +310,21 @@ fn ranked_search_items(state: &State, raw_query: &str, allow_local_pre: bool) ->
     }
     (items, total_count, showing_local)
 }
+
 fn sync_search_controls_ui(query: &str, kind_filter: &str) {
-    if document().get_element_by_id("clearSearchBtn").is_some() {
-        show("clearSearchBtn", !query.is_empty());
-    }
+    show("clearSearchBtn", !query.is_empty());
     if let Ok(pills) = document().query_selector_all("[data-search-kind]") {
         for i in 0..pills.length() {
             if let Some(pill) = pills.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-                let active = pill.get_attribute("data-search-kind").as_deref() == Some(kind_filter);
+                let active =
+                    pill.get_attribute("data-search-kind").as_deref() == Some(kind_filter);
                 let _ = pill.class_list().toggle_with_force("active", active);
                 let _ = pill.set_attribute("aria-pressed", &active.to_string());
             }
         }
     }
-    if let Some(desk_input) = document()
-        .get_element_by_id("desktopSearchInput")
-        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+    if let Some(desk_input) =
+        try_el("desktopSearchInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
     {
         let focused = document().active_element().as_ref() == Some(desk_input.as_ref());
         if !focused && desk_input.value() != query {
@@ -485,6 +332,7 @@ fn sync_search_controls_ui(query: &str, kind_filter: &str) {
         }
     }
 }
+
 fn render_search_discovery() {
     let (recent, quick) = STATE.with(|state| {
         let state = state.borrow();
@@ -512,18 +360,20 @@ fn render_search_discovery() {
             }
         }
         if quick.is_empty() {
-            let defaults: &[&str] = if state.source == "krmzi" {
-                &["هذا البحر", "الحب", "العائلة", "التجربة"]
-            } else {
-                &["Oppenheimer", "Inception", "Breaking Bad", "Interstellar", "ولاد رزق", "اللعبة"]
-            };
-            for term in defaults {
-                quick.push((*term).to_owned());
+            for term in [
+                "Oppenheimer",
+                "Inception",
+                "Breaking Bad",
+                "Interstellar",
+                "ولاد رزق",
+                "اللعبة",
+            ] {
+                quick.push(term.to_owned());
             }
         }
         (recent, quick)
     });
-    if document().get_element_by_id("searchRecentWrap").is_some() {
+    if try_el("searchRecentWrap").is_some() {
         show("searchRecentWrap", !recent.is_empty());
         let chips = recent
             .iter()
@@ -537,7 +387,7 @@ fn render_search_discovery() {
             .collect::<String>();
         html("searchRecentList", &chips);
     }
-    if document().get_element_by_id("searchQuickList").is_some() {
+    if try_el("searchQuickList").is_some() {
         let chips = quick
             .iter()
             .map(|q| {
@@ -551,16 +401,15 @@ fn render_search_discovery() {
         html("searchQuickList", &chips);
     }
 }
+
 fn render_search_recovery(
     query: &str,
     pending: usize,
     total_count: usize,
     filtered_count: usize,
     kind_filter: &str,
-    source_mode: &str,
-    cinemana_ok: Option<bool>,
 ) {
-    if document().get_element_by_id("searchRecoveryCard").is_none() {
+    if try_el("searchRecoveryCard").is_none() {
         return;
     }
     if query.is_empty() || pending > 0 || filtered_count > 0 {
@@ -592,15 +441,10 @@ fn render_search_recovery(
                 esc(v)
             ));
         }
-        if source_mode == "krmzi" && cinemana_ok != Some(false) {
-            buttons.push_str(
-                "<button class=\"search-chip\" type=\"button\" data-action=\"search-all-sources\">البحث في قرمزي وسينمانا</button>",
-            );
-        }
         let hint = if buttons.is_empty() {
             "تأكد من الإملاء أو جرّب كلمة أقصر أو الاسم الإنجليزي."
         } else {
-            "يمكنك تجربة أحد المقترحات البديلة أو البحث في كل المصادر:"
+            "يمكنك تجربة أحد المقترحات البديلة:"
         };
         format!(
             "<h4>لا توجد نتائج لـ «{}»</h4><p>{}</p>{}",
@@ -616,50 +460,32 @@ fn render_search_recovery(
     html("searchRecoveryCard", &markup);
     show("searchRecoveryCard", true);
 }
+
 fn card(item: &Value) -> String {
     let kind = if s(item, "type") == "series" {
         "series"
     } else {
         "episode"
     };
-    let thumbnail = {
-        let t = s(item, "thumbnail");
-        if !t.is_empty() {
-            t
-        } else {
-            let p = s(item, "poster");
-            if !p.is_empty() {
-                p
-            } else {
-                let a = s(item, "artwork");
-                if !a.is_empty() {
-                    a
-                } else {
-                    let m = s(item, "imgObjUrl");
-                    if !m.is_empty() {
-                        m
-                    } else {
-                        s(item, "imgMediumThumbObjUrl")
-                    }
-                }
-            }
-        }
-    };
-    let raw_title = s(item, "title");
-    let trimmed = raw_title
-        .trim_end_matches(" - قرمزي")
-        .trim_end_matches("- قرمزي")
-        .trim();
-    let title = if trimmed.is_empty() { &raw_title } else { trimmed };
+    let thumbnail = ["thumbnail", "poster", "artwork", "imgObjUrl", "imgMediumThumbObjUrl"]
+        .iter()
+        .map(|k| s(item, k))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    let title = s(item, "title");
     let has_both = item["has_both_editions"].as_bool().unwrap_or(false)
-        || item["editions"]
-            .as_array()
-            .map_or(false, |eds| eds.len() > 1);
+        || item["editions"].as_array().is_some_and(|eds| eds.len() > 1);
     let is_dubbed = catalogue::edition(item) == "dubbed";
     let edition_badge = if has_both {
-        format!("<span class=\"edition-badge edition-multi\">{} مترجم ومدبلج</span>", icons::LAYERS)
+        format!(
+            "<span class=\"edition-badge edition-multi\">{} مترجم ومدبلج</span>",
+            icons::LAYERS
+        )
     } else if is_dubbed {
-        format!("<span class=\"edition-badge edition-dubbed\">{} مدبلج</span>", icons::DUBBED)
+        format!(
+            "<span class=\"edition-badge edition-dubbed\">{} مدبلج</span>",
+            icons::DUBBED
+        )
     } else {
         String::new()
     };
@@ -686,10 +512,45 @@ fn card(item: &Value) -> String {
     } else {
         String::new()
     };
-    format!("<button class=\"series-tile\" data-action=\"{kind}\" data-url=\"{}\"><span class=\"poster-frame\"><img class=\"series-tile-thumb\" src=\"{}\" alt=\"{}\" loading=\"lazy\" decoding=\"async\" referrerpolicy=\"no-referrer\"><span class=\"poster-gradient\" aria-hidden=\"true\"></span>{edition_badge}{rating_badge}{type_badge}</span><span class=\"series-tile-body\"><span class=\"series-tile-title\">{}</span><span class=\"series-tile-meta\">{year_str}</span></span></button>",esc(&s(item,"url")),esc(&thumbnail),esc(title),esc(title))
+    let progress_pct = item["progressPct"]
+        .as_u64()
+        .map(|p| p.clamp(2, 100) as u32)
+        .or_else(|| {
+            let d = item["duration"].as_f64().unwrap_or(0.);
+            let t = item["currentTime"].as_f64().unwrap_or(0.);
+            if d > 10. && t > 5. {
+                Some(((t / d) * 100.).clamp(2., 100.) as u32)
+            } else {
+                None
+            }
+        });
+    let progress_bar = progress_pct
+        .map(|p| format!("<span class=\"poster-progress\"><span style=\"width:{p}%\"></span></span>"))
+        .unwrap_or_default();
+
+    format!(
+        "<button class=\"series-tile\" data-action=\"{kind}\" data-url=\"{}\">\
+          <span class=\"poster-frame\">\
+            <img class=\"series-tile-thumb\" src=\"{}\" alt=\"{}\" loading=\"lazy\" decoding=\"async\" referrerpolicy=\"no-referrer\">\
+            <span class=\"poster-gradient\" aria-hidden=\"true\"></span>\
+            {edition_badge}{rating_badge}{type_badge}{progress_bar}\
+          </span>\
+          <span class=\"series-tile-body\">\
+            <span class=\"series-tile-title\">{}</span>\
+            <span class=\"series-tile-meta\">{year_str}</span>\
+          </span>\
+        </button>",
+        esc(&s(item, "url")),
+        esc(&thumbnail),
+        esc(&title),
+        esc(&title)
+    )
 }
+
 fn render_grid(id: &str, items: &[Value]) {
-    let grid = el(id);
+    let Some(grid) = try_el(id) else {
+        return;
+    };
     let old = grid.children();
     let mut nodes = HashMap::new();
     for i in 0..old.length() {
@@ -701,7 +562,9 @@ fn render_grid(id: &str, items: &[Value]) {
     }
     let mut retained = HashSet::new();
     let mut previous: Option<Element> = None;
-    let holder = document().create_element("div").unwrap();
+    let Ok(holder) = document().create_element("div") else {
+        return;
+    };
     for (i, item) in items.iter().enumerate() {
         let url = s(item, "url");
         let markup = card(item);
@@ -712,13 +575,17 @@ fn render_grid(id: &str, items: &[Value]) {
             node.clone()
         } else {
             holder.set_inner_html(&markup);
-            let node = holder.first_element_child().unwrap();
+            let Some(node) = holder.first_element_child() else {
+                continue;
+            };
             let _ = node.set_attribute("data-card", &markup);
             if let Some(old) = nodes.get(&url) {
                 let focused = document().active_element().as_ref() == Some(old);
                 let _ = grid.replace_child(&node, old);
                 if focused {
-                    let _ = node.clone().dyn_into::<HtmlElement>().unwrap().focus();
+                    if let Ok(html_node) = node.clone().dyn_into::<HtmlElement>() {
+                        let _ = html_node.focus();
+                    }
                 }
             }
             node
@@ -755,107 +622,148 @@ fn render_grid(id: &str, items: &[Value]) {
         grid.set_inner_html("<p class=\"empty-note\">لا توجد نتائج متاحة.</p>");
     }
 }
-fn render_listing(search: bool) {
-    let (items, total_count, showing_local, pending, failed, more, view, query, kind_filter, source_mode, cinemana_ok, auto_expand_search, fallback_to_all) =
-        STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            let source_mode = state.source.clone();
-            let view = state.view.clone();
-            let kind_filter = state.search_kind.clone();
-            let cinemana_ok = state.cinemana_available;
-            if search {
-                let query = state.search.query.clone();
-                let pending = state.search.pending;
-                let failed = state
-                    .search
-                    .pages
-                    .iter()
-                    .filter(|(_, p)| p.failed)
-                    .map(|(source, _)| source.clone())
-                    .collect::<Vec<_>>();
-                let more = state.search.pages.values().any(|p| p.next.is_some());
-                let (items, total_count, showing_local) =
-                    ranked_search_items(&state, &query, pending > 0 || state.search_timer.is_some());
-                let auto_expand_search = !query.is_empty()
-                    && pending == 0
-                    && items.len() < 8
-                    && more
-                    && kind_filter != "all"
-                    && !state.search.auto_expanded;
-                if auto_expand_search {
-                    state.search.auto_expanded = true;
-                }
-                (
-                    items,
-                    total_count,
-                    showing_local,
-                    pending,
-                    failed,
-                    more,
-                    view,
-                    query,
-                    kind_filter,
-                    source_mode,
-                    cinemana_ok,
-                    auto_expand_search,
-                    false,
-                )
-            } else {
-                let items = list_items(&state.main);
-                let total_count = items.len();
-                let pending = state.main.pending;
-                let failed = state
-                    .main
-                    .pages
-                    .iter()
-                    .filter(|(_, p)| p.failed)
-                    .map(|(source, _)| source.clone())
-                    .collect::<Vec<_>>();
-                let more = state.main.pages.values().any(|p| p.next.is_some());
-                let cinemana_state = state
-                    .main
-                    .pages
-                    .get("cinemana")
-                    .map(|p| (p.failed, p.items.len()));
-                if view == "series" {
-                    state.series = items.clone();
-                }
-                let mut fallback_to_all = false;
-                if pending == 0 {
-                    if let Some((c_failed, c_len)) = cinemana_state {
-                        let available = !c_failed && c_len > 0;
-                        state.cinemana_available = Some(available);
-                        if !available && view == "series" && source_mode == "cinemana" {
-                            state.source = "all".into();
-                            fallback_to_all = true;
-                        }
-                    }
-                }
-                (
-                    items,
-                    total_count,
-                    false,
-                    pending,
-                    failed,
-                    more,
-                    view,
-                    String::new(),
-                    kind_filter,
-                    source_mode,
-                    cinemana_ok,
-                    false,
-                    fallback_to_all,
-                )
-            }
-        });
-    if fallback_to_all {
-        store("zoet_source", "all");
-        store("otium_source", "all");
-        update_source();
-        load_listing(false, true);
+
+fn sync_catalog_filter_bar(raw_items: &[Value]) {
+    if try_el("catalogFilterBar").is_none() {
         return;
     }
-    sync_cinemana_visibility();
+    let (filter, view) = STATE.with(|s| {
+        let st = s.borrow();
+        (st.filter.clone(), st.view.clone())
+    });
+    let in_catalog = view == "series" || view == "movies";
+    show("catalogFilterBar", in_catalog);
+    if !in_catalog {
+        return;
+    }
+
+    let mut genres = BTreeSet::new();
+    for item in raw_items {
+        if let Some(arr) = item["genres"].as_array() {
+            for g in arr.iter().filter_map(Value::as_str) {
+                genres.insert(g.to_owned());
+            }
+        }
+    }
+    if let Some(select) =
+        try_el("genreFilterSelect").and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+    {
+        let mut opts = String::from("<option value=\"all\">كل التصنيفات</option>");
+        for g in &genres {
+            opts.push_str(&format!(
+                "<option value=\"{}\"{}>{}</option>",
+                esc(g),
+                if filter.genre == *g { " selected" } else { "" },
+                esc(g)
+            ));
+        }
+        if select.inner_html() != opts {
+            select.set_inner_html(&opts);
+        }
+        select.set_value(&if genres.contains(&filter.genre) || filter.genre == "all" {
+            filter.genre.clone()
+        } else {
+            "all".into()
+        });
+    }
+    if let Some(sort_sel) =
+        try_el("sortFilterSelect").and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+    {
+        sort_sel.set_value(&filter.sort);
+    }
+    if let Ok(pills) = document().query_selector_all("[data-filter-edition]") {
+        for i in 0..pills.length() {
+            if let Some(pill) = pills.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+                let active =
+                    pill.get_attribute("data-filter-edition").as_deref() == Some(&filter.edition);
+                let _ = pill.class_list().toggle_with_force("active", active);
+                let _ = pill.set_attribute("aria-pressed", &active.to_string());
+            }
+        }
+    }
+}
+
+fn render_listing(search: bool) {
+    let (
+        raw_items,
+        items,
+        total_count,
+        showing_local,
+        pending,
+        failed,
+        more,
+        view,
+        query,
+        kind_filter,
+        auto_expand_search,
+    ) = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let view = state.view.clone();
+        let kind_filter = state.search_kind.clone();
+        if search {
+            let query = state.search.query.clone();
+            let pending = state.search.pending;
+            let failed = state.search.pages.values().any(|p| p.failed);
+            let more = state.search.pages.values().any(|p| p.next.is_some());
+            let (items, total_count, showing_local) =
+                ranked_search_items(&state, &query, pending > 0 || state.search_timer.is_some());
+            let auto_expand_search = !query.is_empty()
+                && pending == 0
+                && items.len() < 8
+                && more
+                && kind_filter != "all"
+                && !state.search.auto_expanded;
+            if auto_expand_search {
+                state.search.auto_expanded = true;
+            }
+            (
+                vec![],
+                items,
+                total_count,
+                showing_local,
+                pending,
+                failed,
+                more,
+                view,
+                query,
+                kind_filter,
+                auto_expand_search,
+            )
+        } else {
+            let raw = list_items(&state.main);
+            let pending = state.main.pending;
+            let failed = state.main.pages.values().any(|p| p.failed);
+            let more = state.main.pages.values().any(|p| p.next.is_some());
+            if view == "series" {
+                state.series = raw.clone();
+            }
+            if pending == 0 {
+                if let Some(p) = state.main.pages.get("cinemana") {
+                    state.cinemana_available = Some(!p.failed && !p.items.is_empty());
+                }
+            }
+            let filtered = apply_catalog_filters(raw.clone(), &state.filter);
+            let total_count = filtered.len();
+            (
+                raw,
+                filtered,
+                total_count,
+                false,
+                pending,
+                failed,
+                more,
+                view,
+                String::new(),
+                kind_filter,
+                false,
+            )
+        }
+    });
+
+    if !search {
+        sync_catalog_filter_bar(&raw_items);
+    }
+
     if search {
         sync_search_controls_ui(&query, &kind_filter);
         if query.is_empty() {
@@ -870,53 +778,48 @@ fn render_listing(search: bool) {
         }
         show("searchInitialState", false);
         show("searchGrid", !items.is_empty() || pending > 0);
-        render_search_recovery(
-            &query,
-            pending,
-            total_count,
-            items.len(),
-            &kind_filter,
-            &source_mode,
-            cinemana_ok,
-        );
+        render_search_recovery(&query, pending, total_count, items.len(), &kind_filter);
     }
+
     let grid = if search { "searchGrid" } else { "seriesGrid" };
     if pending == 0 || !items.is_empty() {
         render_grid(grid, &items);
     } else {
-        html(grid,&(0..8).map(|_|"<div class=\"series-tile skeleton-poster skeleton-cell\" aria-hidden=\"true\"></div>").collect::<String>());
+        html(
+            grid,
+            &(0..8)
+                .map(|_| "<div class=\"series-tile skeleton-poster skeleton-cell\" aria-hidden=\"true\"></div>")
+                .collect::<String>(),
+        );
     }
-    let _ = el(grid).set_attribute("aria-busy", if pending > 0 { "true" } else { "false" });
+    if let Some(grid_el) = try_el(grid) {
+        let _ = grid_el.set_attribute("aria-busy", if pending > 0 { "true" } else { "false" });
+    }
     let button = if search {
         "loadMoreSearchBtn"
     } else {
         "loadMoreSeriesBtn"
     };
     show(button, more && (!search || !items.is_empty() || pending > 0));
-    let _ = el(button).toggle_attribute_with_force("disabled", pending > 0);
+    if let Some(btn) = try_el(button) {
+        let _ = btn.toggle_attribute_with_force("disabled", pending > 0);
+    }
     text(
         button,
         if pending > 0 {
             "جاري التحميل…"
-        } else if !failed.is_empty() {
+        } else if failed {
             "إعادة المحاولة"
         } else {
             "عرض المزيد"
         },
     );
     let status = if search && showing_local && pending > 0 {
-        "مطابقات محفوظة — جاري البحث في المصادر…".into()
+        "مطابقات محفوظة — جاري البحث في سينمانا…".into()
     } else if pending > 0 {
         "جاري تحميل النتائج…".into()
-    } else if !failed.is_empty() {
-        format!(
-            "تعذّر الاتصال بـ{}. النتائج المتاحة محفوظة.",
-            failed
-                .iter()
-                .map(|s| source_name(s))
-                .collect::<Vec<_>>()
-                .join(" و")
-        )
+    } else if failed {
+        "تعذّر الاتصال بسينمانا. النتائج المتاحة محفوظة.".into()
     } else if search && kind_filter != "all" && total_count != items.len() {
         format!(
             "{} من أصل {} نتيجة{}",
@@ -935,11 +838,7 @@ fn render_listing(search: bool) {
             } else {
                 "مسلسل"
             },
-            if more {
-                " · المزيد متاح"
-            } else {
-                ""
-            }
+            if more { " · المزيد متاح" } else { "" }
         )
     };
     text(
@@ -957,29 +856,28 @@ fn render_listing(search: bool) {
     if !search {
         text("seriesCountSub", "");
         let in_catalog = view == "series" || view == "movies";
-        let is_offline = in_catalog && items.is_empty() && pending == 0 && !failed.is_empty();
+        let is_offline = in_catalog && raw_items.is_empty() && pending == 0 && failed;
         show("offlineState", is_offline);
-        if is_offline && view == "movies" {
-            text("offlineTitle", "أفلام سينمانا غير متاحة على اتصالك");
+        if is_offline {
+            text(
+                "offlineTitle",
+                if view == "movies" {
+                    "أفلام سينمانا غير متاحة على اتصالك"
+                } else {
+                    "تعذّر الوصول إلى سينمانا"
+                },
+            );
             text(
                 "offlineDesc",
-                "تتطلب الأفلام الاتصال بشبكة إيرثلنك أو VPN عراقي. مسلسلات قرمزي تعمل على كافة الشبكات.",
+                "تحقّق من الاتصال بالشبكة المدعومة أو أعد المحاولة لاحقاً.",
             );
-            show("switchToSeriesBtn", true);
-        } else if is_offline {
-            text("offlineTitle", "تعذّر الوصول إلى المصادر");
-            text(
-                "offlineDesc",
-                "تحقّق من الاتصال وأعد المحاولة. توفّر سينمانا يعتمد على مزوّد الإنترنت.",
-            );
-            show("switchToSeriesBtn", false);
         }
     }
 }
+
 fn load_listing(search: bool, reset: bool) {
     let tasks = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let source = state.source.clone();
         let mode = state.view.clone();
         let list = if search {
             &mut state.search
@@ -995,18 +893,14 @@ fn load_listing(search: bool, reset: bool) {
             list.pages.clear();
             list.auto_expanded = false;
             list.abort = AbortController::new().ok();
-            list.source = source.clone();
             list.needs_refresh = false;
-            let providers = vec!["cinemana"];
-            for provider in providers {
-                list.pages.insert(
-                    provider.into(),
-                    Page {
-                        next: Some(1),
-                        ..Page::default()
-                    },
-                );
-            }
+            list.pages.insert(
+                "cinemana".into(),
+                Page {
+                    next: Some(1),
+                    ..Page::default()
+                },
+            );
         }
         if list.pending > 0 {
             return vec![];
@@ -1060,7 +954,9 @@ fn load_listing(search: bool, reset: bool) {
                     return false;
                 }
                 list.pending = list.pending.saturating_sub(1);
-                let provider = list.pages.get_mut(&source).unwrap();
+                let Some(provider) = list.pages.get_mut(&source) else {
+                    return false;
+                };
                 let key = if search {
                     "results"
                 } else if mode == "movies" {
@@ -1099,7 +995,6 @@ fn load_listing(search: bool, reset: bool) {
                                 None
                             };
                         provider.items.extend(added);
-                        // Allow continuous infinite scrolling without dropping top items
                         if provider.items.len() > 100_000 {
                             provider.items.drain(..provider.items.len() - 100_000);
                         }
@@ -1117,13 +1012,14 @@ fn load_listing(search: bool, reset: bool) {
         });
     }
 }
+
 pub fn set_view(view: &str) {
+    if let Some(active) = document().active_element() {
+        let prev = current_view();
+        tv_nav::remember_focus_for(&prev, &active.id());
+    }
     let in_catalog = view == "series" || view == "movies";
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
+    let is_tv = is_tv_mode();
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.view = view.into();
@@ -1132,14 +1028,9 @@ pub fn set_view(view: &str) {
         }
     });
     show("libraryView", view == "library");
-    if document().get_element_by_id("settingsView").is_some() {
-        show("settingsView", view == "settings");
-    }
+    show("settingsView", view == "settings");
     show("seriesSection", in_catalog);
-    show("sourceSwitcher", false);
-    if document().get_element_by_id("catalogueTabs").is_some() {
-        show("catalogueTabs", in_catalog || is_tv);
-    }
+    show("catalogueTabs", in_catalog || is_tv);
     if !in_catalog {
         show("offlineState", false);
     }
@@ -1151,22 +1042,16 @@ pub fn set_view(view: &str) {
             "المسلسلات"
         },
     );
-    let _ = document()
-        .document_element()
-        .unwrap()
-        .set_attribute("data-view", view);
-    if let Ok(Some(label)) = el("sourceSwitcher").query_selector(".source-label") {
-        label.set_text_content(Some(if view == "movies" {
-            "أفلام سينمانا · التوفّر حسب اتصالك"
-        } else {
-            "المصادر"
-        }));
+    if let Some(root) = document().document_element() {
+        let _ = root.set_attribute("data-view", view);
     }
     for id in ["tabSeries", "tabMovies"] {
         let active =
             (id == "tabSeries" && view == "series") || (id == "tabMovies" && view == "movies");
-        let _ = el(id).set_attribute("aria-selected", &active.to_string());
-        let _ = el(id).class_list().toggle_with_force("active", active);
+        if let Some(tab) = try_el(id) {
+            let _ = tab.set_attribute("aria-selected", &active.to_string());
+            let _ = tab.class_list().toggle_with_force("active", active);
+        }
     }
     for (id, active) in [
         ("navCatalogBtn", in_catalog),
@@ -1175,7 +1060,7 @@ pub fn set_view(view: &str) {
         ("tvLibraryBtn", view == "library"),
         ("tvSettingsBtn", view == "settings"),
     ] {
-        if let Some(btn) = document().get_element_by_id(id) {
+        if let Some(btn) = try_el(id) {
             let _ = btn.class_list().toggle_with_force("active", active);
             let _ = btn.set_attribute("aria-pressed", &active.to_string());
             if active {
@@ -1185,29 +1070,33 @@ pub fn set_view(view: &str) {
             }
         }
     }
-    for (id, v) in [("deskTabSeries", "series"), ("deskTabMovies", "movies"), ("deskTabLibrary", "library")] {
-        if let Some(tab) = document().get_element_by_id(id) {
+    for (id, v) in [
+        ("deskTabSeries", "series"),
+        ("deskTabMovies", "movies"),
+        ("deskTabLibrary", "library"),
+    ] {
+        if let Some(tab) = try_el(id) {
             let active = view == v;
             let _ = tab.set_attribute("aria-selected", &active.to_string());
             let _ = tab.class_list().toggle_with_force("active", active);
         }
     }
-    if let Some(dock) = document().get_element_by_id("floatingDockWrap") {
-        let _ = dock.class_list().remove_1("dock-scroll-hidden");
-    }
+    class("floatingDockWrap", "dock-scroll-hidden", false);
     if view == "library" {
         render_library();
-    } else if view == "settings" {
-        // Dedicated settings view; keep existing catalog state ready in background
-    } else {
+    } else if view != "settings" {
         render_continue_strip();
         load_listing(false, true);
     }
-    el("contentCanvas").set_scroll_top(0);
+    if let Some(canvas) = try_el("contentCanvas") {
+        canvas.set_scroll_top(0);
+    }
 }
+
 pub fn current_view() -> String {
     STATE.with(|state| state.borrow().view.clone())
 }
+
 pub fn cycle_view(forward: bool) {
     let views = ["series", "movies", "library", "settings"];
     let curr = current_view();
@@ -1219,26 +1108,11 @@ pub fn cycle_view(forward: bool) {
     };
     set_view(views[next_idx]);
 }
+
 pub fn open_controls_guide() {
-    open_sheet(
-        "اختصارات التحكم",
-        &format!(
-            "<div class=\"controls-guide\">\
-            <p>Space / K — تشغيل وإيقاف</p>\
-            <p>J / L — تقديم وتأخير 10 ثوانٍ</p>\
-            <p>الأسهم — تقديم وتأخير / الصوت</p>\
-            <p>F — ملء الشاشة · M — كتم الصوت</p>\
-            <p>S — المصادر · Q — الجودة · E — الحلقات</p>\
-            <p>V — فلاتر الصورة · Shift+C — لون الترجمة</p>\
-            <p>0–9 — الانتقال داخل الحلقة · [ / ] — سرعة التشغيل</p>\
-            <p>Esc — رجوع · / أو Ctrl+K — بحث فوري</p>\
-            <p class=\"guide-icon-row\"><span class=\"guide-ico\">{}</span><span>يد التحكم (Gamepad) — تحكم كامل بيد إكس بوكس وبلايستيشن</span></p>\
-            <p>عجلة الماوس للتحكم الدقيق بالصوت، ولمستان على الهاتف.</p>\
-            </div>",
-            icons::GAMEPAD
-        ),
-    );
+    player::controls_help();
 }
+
 fn render_library() {
     let (records, mode) = STATE.with(|state| {
         let state = state.borrow();
@@ -1272,33 +1146,31 @@ fn render_library() {
     } else {
         render_grid("libraryGrid", &records);
     }
-    if document().get_element_by_id("clearHistoryBtn").is_some() {
-        show("clearHistoryBtn", mode == "hist" && !records.is_empty());
-    }
-    if let Ok(buttons) = el("libraryView").query_selector_all("[data-library]") {
-        for i in 0..buttons.length() {
-            if let Some(button) = buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-                let active = button.get_attribute("data-library").as_deref() == Some(&mode);
-                let _ = button.class_list().toggle_with_force("active", active);
-                let _ = button.set_attribute("aria-pressed", &active.to_string());
+    show("clearHistoryBtn", mode == "hist" && !records.is_empty());
+    if let Some(lib_view) = try_el("libraryView") {
+        if let Ok(buttons) = lib_view.query_selector_all("[data-library]") {
+            for i in 0..buttons.length() {
+                if let Some(button) = buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+                    let active = button.get_attribute("data-library").as_deref() == Some(&mode);
+                    let _ = button.class_list().toggle_with_force("active", active);
+                    let _ = button.set_attribute("aria-pressed", &active.to_string());
+                }
             }
         }
     }
 }
+
 pub fn search_open() {
     show("searchOverlay", true);
     focus("overlaySearchInput");
-    let query = el("overlaySearchInput")
-        .dyn_into::<HtmlInputElement>()
-        .unwrap()
-        .value()
-        .trim()
-        .to_string();
+    let query = try_el("overlaySearchInput")
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        .map(|i| i.value().trim().to_string())
+        .unwrap_or_default();
     let (refresh, kind_filter) = STATE.with(|state| {
         let state = state.borrow();
         (
             state.search.needs_refresh
-                || state.search.source != state.source
                 || state.search.query != query
                 || state.search.pages.is_empty(),
             state.search_kind.clone(),
@@ -1318,6 +1190,7 @@ pub fn search_open() {
         render_listing(true);
     }
 }
+
 pub fn search_close() {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -1330,30 +1203,26 @@ pub fn search_close() {
         }
     });
     show("searchOverlay", false);
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    if is_tv && document().get_element_by_id("tvSearchBtn").is_some() {
+    if is_tv_mode() && try_el("tvSearchBtn").is_some() {
         focus("tvSearchBtn");
     } else {
         focus("openSearchBtn");
     }
 }
+
 pub fn is_search_open() -> bool {
-    !el("searchOverlay").class_list().contains("hidden")
+    !is_hidden("searchOverlay")
 }
+
 pub fn is_sheet_open() -> bool {
-    !el("sheetBackdrop").class_list().contains("hidden")
+    !is_hidden("sheetBackdrop")
 }
+
 fn schedule_search(immediate: bool) {
-    let query = el("overlaySearchInput")
-        .dyn_into::<HtmlInputElement>()
-        .unwrap()
-        .value()
-        .trim()
-        .to_string();
+    let query = try_el("overlaySearchInput")
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        .map(|i| i.value().trim().to_string())
+        .unwrap_or_default();
     let kind_filter = STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.search_timer = None;
@@ -1400,17 +1269,21 @@ fn schedule_search(immediate: bool) {
             html("searchGrid", "");
         }
         STATE.with(|state| {
-            state.borrow_mut().search_timer = Some(Timeout::new(220, || load_listing(true, true)))
+            state.borrow_mut().search_timer = Some(Timeout::new(240, || load_listing(true, true)))
         });
     }
 }
+
 pub fn open_series(url: String) {
     let token = STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.sheet_generation += 1;
         state.sheet_generation
     });
-    open_sheet("تفاصيل المسلسل","<div class=\"detail-loading\"><div class=\"spinner-ring\"></div><p>جاري تحميل الحلقات…</p></div>");
+    open_sheet(
+        "تفاصيل العمل",
+        "<div class=\"detail-loading\"><div class=\"spinner-ring\"></div><p>جاري تحميل الحلقات…</p></div>",
+    );
     spawn_local(async move {
         let response = api::call("/api/series/detail", &[("url", url.clone())], None).await;
         if STATE.with(|state| state.borrow().sheet_generation) != token {
@@ -1440,7 +1313,7 @@ pub fn open_series(url: String) {
                 render_series_detail(&series);
             }
             _ => open_sheet(
-                "تعذّر تحميل الحلقات",
+                "تعذّر تحميل التفاصيل",
                 &format!(
                     "<p class=\"empty-note\">المصدر غير متاح على اتصالك الآن.</p><button class=\"load-more-btn\" data-action=\"series\" data-url=\"{}\">إعادة المحاولة</button>",
                     esc(&url)
@@ -1449,6 +1322,7 @@ pub fn open_series(url: String) {
         }
     });
 }
+
 fn render_series_detail(series: &Value) {
     let episodes = series["episodes"].as_array().cloned().unwrap_or_default();
     let is_movie = episodes.is_empty()
@@ -1458,13 +1332,9 @@ fn render_series_detail(series: &Value) {
         .iter()
         .map(|ep| {
             let value = s(ep, "season");
-            if value.is_empty() {
-                "1".into()
-            } else {
-                value
-            }
+            if value.is_empty() { "1".into() } else { value }
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
     seasons.sort_by_key(|s| s.parse::<u32>().unwrap_or(u32::MAX));
@@ -1483,11 +1353,7 @@ fn render_series_detail(series: &Value) {
         .map(|season| {
             format!(
                 "<button class=\"season-tab{}\" data-action=\"season\" data-season=\"{}\">الموسم {}</button>",
-                if season == &active_season {
-                    " active"
-                } else {
-                    ""
-                },
+                if season == &active_season { " active" } else { "" },
                 esc(season),
                 esc(season)
             )
@@ -1538,35 +1404,11 @@ fn render_series_detail(series: &Value) {
         icons::DUBBED
     );
 
-    let current_ed_offers: Vec<&Value> = offers
+    let poster = ["poster", "thumbnail", "artwork"]
         .iter()
-        .filter(|o| (catalogue::edition(o) == "dubbed") == is_dubbed)
-        .collect();
-    let providers = if current_ed_offers.len() > 1 {
-        format!(
-            "<div class=\"series-provider-picker\"><span>المصدر</span>{}</div>",
-            current_ed_offers
-                .iter()
-                .map(|offer| {
-                    format!(
-                        "<button class=\"series-provider-option{}\" data-action=\"series\" data-series-source=\"{}\" data-url=\"{}\">{}</button>",
-                        if s(offer, "url") == s(series, "url") { " active" } else { "" },
-                        esc(&s(offer, "url")),
-                        esc(&s(offer, "url")),
-                        source_name(catalogue::provider(offer))
-                    )
-                })
-                .collect::<String>()
-        )
-    } else {
-        String::new()
-    };
-
-    let poster = if s(series, "poster").is_empty() {
-        s(series, "thumbnail")
-    } else {
-        s(series, "poster")
-    };
+        .map(|k| s(series, k))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
     let story_toggle = if s(series, "story").chars().count() > 150 {
         "<button class=\"story-expand\" data-action=\"story\" aria-expanded=\"false\">قراءة القصة</button>"
     } else {
@@ -1581,12 +1423,62 @@ fn render_series_detail(series: &Value) {
     };
     let year_tag = {
         let y = s(series, "year");
-        if y.is_empty() { String::new() } else { format!("<span class=\"series-source-tag\">{}</span>", esc(&y)) }
+        if y.is_empty() {
+            String::new()
+        } else {
+            format!("<span class=\"series-source-tag\">{}</span>", esc(&y))
+        }
     };
     let rate_tag = {
         let r = s(series, "rating");
-        if r.is_empty() { String::new() } else { format!("<span class=\"series-source-tag series-rate-tag\">{} {}</span>", icons::STAR, esc(&r)) }
+        if r.is_empty() || r == "0" {
+            String::new()
+        } else {
+            format!(
+                "<span class=\"series-source-tag series-rate-tag\">{} {}</span>",
+                icons::STAR,
+                esc(&r)
+            )
+        }
     };
+    let duration_tag = {
+        let d = s(series, "duration");
+        if d.is_empty() || d == "0" {
+            String::new()
+        } else {
+            format!("<span class=\"series-source-tag\">{} د</span>", esc(&d))
+        }
+    };
+    let genres_html = series["genres"]
+        .as_array()
+        .map(|arr| {
+            let pills = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .take(5)
+                .map(|g| format!("<span class=\"detail-genre-pill\">{}</span>", esc(g)))
+                .collect::<String>();
+            if pills.is_empty() {
+                String::new()
+            } else {
+                format!("<div class=\"detail-genres-row\">{pills}</div>")
+            }
+        })
+        .unwrap_or_default();
+    let actors_html = series["actors"]
+        .as_array()
+        .and_then(|arr| {
+            let names: Vec<&str> = arr.iter().filter_map(Value::as_str).take(6).collect();
+            if names.is_empty() {
+                None
+            } else {
+                Some(format!(
+                    "<p class=\"detail-cast-line\"><strong>الطاقم:</strong> {}</p>",
+                    esc(&names.join(" · "))
+                ))
+            }
+        })
+        .unwrap_or_default();
 
     let series_url = s(series, "url");
     let resume_ep = STATE.with(|st| {
@@ -1623,9 +1515,6 @@ fn render_series_detail(series: &Value) {
         String::new()
     };
 
-    let is_movie = episodes.is_empty()
-        || s(series, "mediaType") == "movie"
-        || s(series, "type") == "movie";
     let sheet_heading = if is_movie { "تفاصيل الفيلم" } else { "تفاصيل المسلسل" };
     let episode_section = if is_movie {
         let movie_url = s(series, "url");
@@ -1663,8 +1552,8 @@ fn render_series_detail(series: &Value) {
                     <div class=\"series-detail-shade\"></div>\
                     <div class=\"series-detail-info\">\
                         <div class=\"series-badges-row\">\
-                            <span class=\"series-source-tag\">{}</span>\
-                            {}{}{}\
+                            <span class=\"series-source-tag\">سينمانا</span>\
+                            {}{}{}{}\
                         </div>\
                         <h4>{}</h4>\
                         {}\
@@ -1674,45 +1563,44 @@ fn render_series_detail(series: &Value) {
                 {}\
                 <p class=\"series-detail-story\" id=\"seriesStory\">{}</p>\
                 {}\
+                {}\
             </div>\
             <div class=\"series-detail-pane-episodes\">\
                 {}\
             </div>",
             esc(&poster),
-            source_name(catalogue::provider(series)),
             ed_pill,
             year_tag,
             rate_tag,
+            duration_tag,
             esc(&clean_title),
             edition_switcher,
             quick_resume_btn,
-            providers,
+            genres_html,
             esc(&s(series, "story")),
             story_toggle,
+            actors_html,
             episode_section
         ),
     );
     if !is_movie {
         render_detail_episodes();
     }
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    if is_tv {
-        if let Some(target) = el("sheetBody")
-            .query_selector(".series-resume-btn, .sheet-episode-grid .episode-card, .season-tab.active")
-            .ok()
-            .flatten()
+    if is_tv_mode() {
+        if let Some(target) = try_el("sheetBody")
+            .and_then(|b| {
+                b.query_selector(".series-resume-btn, .sheet-episode-grid .episode-card, .season-tab.active")
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|e| e.dyn_into::<HtmlElement>().ok())
         {
-            if let Ok(elem) = target.dyn_into::<HtmlElement>() {
-                let _ = elem.focus();
-                tv_scroll_into_view(&elem);
-            }
+            let _ = target.focus();
+            tv_nav::tv_scroll_into_view(&target);
         }
     }
 }
+
 fn apply_resolved_counterpart(token: u64, original_url: &str, found: Value, target_edition: &str) {
     if STATE.with(|state| state.borrow().sheet_generation) != token {
         return;
@@ -1739,7 +1627,7 @@ fn apply_resolved_counterpart(token: u64, original_url: &str, found: Value, targ
     let selector = format!(".series-edition-tab[data-edition='{}']", target_edition);
     if let Ok(Some(tab)) = document().query_selector(&selector) {
         let _ = tab.set_attribute("data-url", &found_url);
-        tab.class_list().add_1("ready").ok();
+        let _ = tab.class_list().add_1("ready");
     }
 }
 
@@ -1752,7 +1640,9 @@ fn proactive_resolve_counterpart(series: Value, target_edition: &'static str) {
     spawn_local(async move {
         let identity = catalogue::build_series_identity(&series, target_edition);
         let known = known_series();
-        if let Some(found) = catalogue::find_counterpart_with_edition(&identity, &known, Some(target_edition)) {
+        if let Some(found) =
+            catalogue::find_counterpart_with_edition(&identity, &known, Some(target_edition))
+        {
             let found_url = if !s(&found, "seriesUrl").is_empty() {
                 s(&found, "seriesUrl")
             } else {
@@ -1775,65 +1665,61 @@ fn proactive_resolve_counterpart(series: Value, target_edition: &'static str) {
             if !val.is_empty() {
                 let clean_val = catalogue::clean_series_title(&val);
                 if !clean_val.is_empty() && !queries.contains(&clean_val) {
-                    queries.push(clean_val.clone());
-                    if target_edition == "dubbed" {
-                        queries.push(format!("{clean_val} مدبلج"));
-                    }
+                    queries.push(clean_val);
                 }
             }
         }
-        let preferred = storage("otium_preferred_source").unwrap_or("cinemana".into());
-        let other = if preferred == "cinemana" { "krmzi" } else { "cinemana" };
-        let mut futures = Vec::new();
-        for src in [&preferred, other] {
-            for q in &queries {
-                let src_str = src.to_string();
-                let q_str = q.clone();
-                futures.push(async move {
-                    api::call("/api/search", &[("q", q_str)], Some(&src_str)).await
-                });
-            }
-        }
+        queries.retain(|q| !q.trim().is_empty());
+        queries.truncate(4);
+        let futures = queries
+            .into_iter()
+            .map(|q| async move { api::call("/api/search", &[("q", q)], None).await });
         let responses = futures_util::future::join_all(futures).await;
         if STATE.with(|state| state.borrow().sheet_generation) != token {
             return;
         }
         let mut all_rows = Vec::new();
-        for resp in responses {
-            if let Ok(v) = resp {
-                if let Some(arr) = v["results"].as_array() {
-                    all_rows.extend(arr.clone());
-                }
+        for resp in responses.into_iter().flatten() {
+            if let Some(arr) = resp["results"].as_array() {
+                all_rows.extend(arr.clone());
             }
         }
-        if let Some(found) = catalogue::find_counterpart_with_edition(&identity, &all_rows, Some(target_edition)) {
+        if let Some(found) =
+            catalogue::find_counterpart_with_edition(&identity, &all_rows, Some(target_edition))
+        {
             apply_resolved_counterpart(token, &raw_url, found, target_edition);
         }
     });
 }
 
-fn switch_detail_edition(target_edition: String, _title: String) {
+fn switch_detail_edition(target_edition: String) {
     let token = STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.sheet_generation += 1;
         state.sheet_generation
     });
-    if let Some(list) = document().get_element_by_id("seriesEpisodeList") {
+    if let Some(list) = try_el("seriesEpisodeList") {
         if let Some(s_num) = list.get_attribute("data-season") {
             STATE.with(|state| state.borrow_mut().preferred_season = Some(s_num));
         }
     }
-    let label = if target_edition == "dubbed" { "المدبلجة" } else { "المترجمة" };
+    let label = if target_edition == "dubbed" {
+        "المدبلجة"
+    } else {
+        "المترجمة"
+    };
     notify(&format!("جاري البحث عن النسخة {}…", label));
     let selector = format!(".series-edition-tab[data-edition='{}']", target_edition);
     if let Ok(Some(tab)) = document().query_selector(&selector) {
-        tab.class_list().add_1("loading").ok();
+        let _ = tab.class_list().add_1("loading");
     }
     spawn_local(async move {
         let current_series = STATE.with(|state| state.borrow().context.clone());
         let identity = catalogue::build_series_identity(&current_series, &target_edition);
         let known = known_series();
-        if let Some(found) = catalogue::find_counterpart_with_edition(&identity, &known, Some(&target_edition)) {
+        if let Some(found) =
+            catalogue::find_counterpart_with_edition(&identity, &known, Some(&target_edition))
+        {
             let url = if !s(&found, "seriesUrl").is_empty() {
                 s(&found, "seriesUrl")
             } else {
@@ -1851,56 +1737,34 @@ fn switch_detail_edition(target_edition: String, _title: String) {
             queries.push(format!("مسلسل {clean} مدبلج"));
         } else {
             queries.push(format!("{clean} مترجم"));
-            queries.push(format!("مسلسل {clean}"));
         }
         for key in ["ar_title", "en_title", "other_title"] {
             let val = s(&identity, key);
             if !val.is_empty() {
                 let clean_val = catalogue::clean_series_title(&val);
                 if !clean_val.is_empty() && !queries.contains(&clean_val) {
-                    queries.push(clean_val.clone());
-                    if target_edition == "dubbed" {
-                        queries.push(format!("{clean_val} مدبلج"));
-                    }
+                    queries.push(clean_val);
                 }
             }
         }
-        if let Some(aliases) = identity["aliases"].as_array() {
-            for a in aliases.iter().filter_map(Value::as_str) {
-                let clean_a = catalogue::clean_series_title(a);
-                if !clean_a.is_empty() && !queries.contains(&clean_a) {
-                    queries.push(clean_a.clone());
-                    if target_edition == "dubbed" {
-                        queries.push(format!("{clean_a} مدبلج"));
-                    }
-                }
-            }
-        }
-        let preferred = storage("otium_preferred_source").unwrap_or("cinemana".into());
-        let other = if preferred == "cinemana" { "krmzi" } else { "cinemana" };
-        let mut futures = Vec::new();
-        for src in [&preferred, other] {
-            for q in &queries {
-                let src_str = src.to_string();
-                let q_str = q.clone();
-                futures.push(async move {
-                    api::call("/api/search", &[("q", q_str)], Some(&src_str)).await
-                });
-            }
-        }
+        queries.retain(|q| !q.trim().is_empty());
+        queries.truncate(4);
+        let futures = queries
+            .into_iter()
+            .map(|q| async move { api::call("/api/search", &[("q", q)], None).await });
         let responses = futures_util::future::join_all(futures).await;
         if STATE.with(|state| state.borrow().sheet_generation) != token {
             return;
         }
         let mut all_rows = Vec::new();
-        for resp in responses {
-            if let Ok(v) = resp {
-                if let Some(arr) = v["results"].as_array() {
-                    all_rows.extend(arr.clone());
-                }
+        for resp in responses.into_iter().flatten() {
+            if let Some(arr) = resp["results"].as_array() {
+                all_rows.extend(arr.clone());
             }
         }
-        if let Some(found) = catalogue::find_counterpart_with_edition(&identity, &all_rows, Some(&target_edition)) {
+        if let Some(found) =
+            catalogue::find_counterpart_with_edition(&identity, &all_rows, Some(&target_edition))
+        {
             let url = if !s(&found, "seriesUrl").is_empty() {
                 s(&found, "seriesUrl")
             } else {
@@ -1912,36 +1776,80 @@ fn switch_detail_edition(target_edition: String, _title: String) {
             }
         }
         if STATE.with(|state| state.borrow().sheet_generation) == token {
-            let selector = format!(".series-edition-tab[data-edition='{}']", target_edition);
             if let Ok(Some(tab)) = document().query_selector(&selector) {
-                tab.class_list().remove_1("loading").ok();
+                let _ = tab.class_list().remove_1("loading");
             }
             notify(&format!("النسخة {} غير متوفرة لهذا العمل حالياً", label));
         }
     });
 }
+
 fn render_detail_episodes() {
-    let Some(list) = document().get_element_by_id("seriesEpisodeList") else {
+    let Some(list) = try_el("seriesEpisodeList") else {
         return;
     };
     let season = list.get_attribute("data-season").unwrap_or("1".into());
-    let query = document()
-        .get_element_by_id("sheetEpisodeSearch")
+    let query = try_el("sheetEpisodeSearch")
         .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
         .map(|e| e.value())
         .unwrap_or_default();
     let series = STATE.with(|state| state.borrow().context.clone());
+    let series_url = s(&series, "url");
+    let series_title = s(&series, "title");
     let episodes = series["episodes"].as_array().cloned().unwrap_or_default();
-    let markup=episodes.iter().filter(|ep|{let ep_season=s(ep,"season");(ep_season==season || (ep_season.is_empty()&&season=="1"))&&search::episode_matches(&s(ep,"title"),&catalogue::episode_number(ep),&query)}).enumerate().map(|(index,ep)|{
-        let number=catalogue::episode_number(ep);
-        format!("<button class=\"episode-card sheet-episode-btn\" data-action=\"episode\" data-url=\"{}\" data-index=\"{}\"><span class=\"episode-number\">{}</span><span class=\"episode-copy\"><strong>{}</strong><small>{}</small></span><span class=\"episode-play\">{}</span></button>",esc(&s(ep,"url")),index,if number.is_empty(){(index+1).to_string()}else{esc(&number)},esc(&s(ep,"title")),esc(&s(&series,"title")),icons::PLAY)
-    }).collect::<String>();
+    let markup = episodes
+        .iter()
+        .filter(|ep| {
+            let ep_season = s(ep, "season");
+            (ep_season == season || (ep_season.is_empty() && season == "1"))
+                && search::episode_matches(&s(ep, "title"), &catalogue::episode_number(ep), &query)
+        })
+        .enumerate()
+        .map(|(index, ep)| {
+            let ep_url = s(ep, "url");
+            let number = catalogue::episode_number(ep);
+            let pct = episode_progress_pct(&ep_url, &series_url);
+            let sub = if pct.is_some_and(|p| p >= 88) {
+                "تمت المشاهدة".to_owned()
+            } else if let Some(p) = pct.filter(|&p| p >= 3) {
+                format!("شوهد {p}%")
+            } else {
+                series_title.clone()
+            };
+            format!(
+                "<button class=\"episode-card sheet-episode-btn\" data-action=\"episode\" data-url=\"{}\" data-index=\"{}\">\
+                  <span class=\"episode-number\">{}</span>\
+                  <span class=\"episode-copy\"><strong>{}</strong><small>{}</small></span>\
+                  <span class=\"episode-play\">{}</span>\
+                </button>",
+                esc(&ep_url),
+                index,
+                if number.is_empty() {
+                    (index + 1).to_string()
+                } else {
+                    esc(&number)
+                },
+                esc(&s(ep, "title")),
+                esc(&sub),
+                icons::PLAY
+            )
+        })
+        .collect::<String>();
     list.set_inner_html(if markup.is_empty() {
         "<p class=\"empty-note\">لا توجد حلقات مطابقة.</p>"
     } else {
         &markup
     });
 }
+
+fn toggle_browser_fullscreen() {
+    if document().fullscreen_element().is_some() {
+        document().exit_fullscreen();
+    } else if let Some(root) = document().document_element() {
+        let _ = root.request_fullscreen();
+    }
+}
+
 fn click(event: Event) {
     let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
         return;
@@ -1955,12 +1863,17 @@ fn click(event: Event) {
         return;
     }
     let Some(button) = target
-        .closest("[data-action],[data-source],[data-pref-source],[data-library],[data-pref-display],[data-search-kind],[data-search-query]")
+        .closest("[data-action],[data-library],[data-pref-display],[data-search-kind],[data-search-query],[data-filter-edition]")
         .ok()
         .flatten()
     else {
         return;
     };
+    if let Some(edition) = button.get_attribute("data-filter-edition") {
+        STATE.with(|s| s.borrow_mut().filter.edition = edition);
+        render_listing(false);
+        return;
+    }
     if let Some(kind) = button.get_attribute("data-search-kind") {
         STATE.with(|state| {
             let mut state = state.borrow_mut();
@@ -1971,9 +1884,8 @@ fn click(event: Event) {
         return;
     }
     if let Some(q) = button.get_attribute("data-search-query") {
-        if let Some(input) = document()
-            .get_element_by_id("overlaySearchInput")
-            .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        if let Some(input) =
+            try_el("overlaySearchInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
         {
             input.set_value(&q);
         }
@@ -1984,30 +1896,11 @@ fn click(event: Event) {
         store("zoet_display", &disp);
         store("otium_display", &disp);
         if disp == "tv" {
-            let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { window.__TAURI__.webviewWindow.getCurrentWebviewWindow().setFullscreen(true); } else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen(); }");
+            if let Some(root) = document().document_element() {
+                let _ = root.request_fullscreen();
+            }
         }
         apply_display();
-        return;
-    }
-    if let Some(source) = button.get_attribute("data-source").or_else(|| button.get_attribute("data-pref-source")) {
-        STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            state.source = source.clone();
-            state.search_timer = None;
-            state.search.needs_refresh = true;
-            state.search.generation += 1;
-            state.search.pending = 0;
-            if let Some(abort) = state.search.abort.take() {
-                abort.abort();
-            }
-        });
-        store("zoet_source", &source);
-        store("otium_source", &source);
-        update_source();
-        load_listing(false, true);
-        if !el("searchOverlay").class_list().contains("hidden") {
-            schedule_search(true);
-        }
         return;
     }
     if let Some(mode) = button.get_attribute("data-library") {
@@ -2022,42 +1915,17 @@ fn click(event: Event) {
             clear_recent_searches();
             render_search_discovery();
         }
-        Some("search-all-sources") => {
-            STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                state.source = "all".into();
-                state.search_timer = None;
-                state.search.needs_refresh = true;
-                state.search.generation += 1;
-                state.search.pending = 0;
-                if let Some(abort) = state.search.abort.take() {
-                    abort.abort();
-                }
-            });
-            store("zoet_source", "all");
-            store("otium_source", "all");
-            update_source();
-            load_listing(false, true);
-            schedule_search(true);
-        }
         Some("series") => {
             if in_search_grid {
                 let q = STATE.with(|s| s.borrow().search.query.clone());
                 save_recent_search(&q);
-            }
-            if let Some(source) = button.get_attribute("data-series-source") {
-                store(
-                    "otium_preferred_source",
-                    catalogue::provider(&json!({"url":source})),
-                );
             }
             open_series(url);
         }
         Some("series-edition") | Some("switch-detail-edition") => {
             let target_url = button.get_attribute("data-url").unwrap_or_default();
             let target_edition = button.get_attribute("data-edition").unwrap_or_default();
-            let title = button.get_attribute("data-title").unwrap_or_default();
-            if let Some(list) = document().get_element_by_id("seriesEpisodeList") {
+            if let Some(list) = try_el("seriesEpisodeList") {
                 if let Some(s_num) = list.get_attribute("data-season") {
                     STATE.with(|state| state.borrow_mut().preferred_season = Some(s_num));
                 }
@@ -2065,7 +1933,7 @@ fn click(event: Event) {
             if !target_url.is_empty() {
                 open_series(target_url);
             } else {
-                switch_detail_edition(target_edition, title);
+                switch_detail_edition(target_edition);
             }
         }
         Some("movie") | Some("episode") => {
@@ -2078,9 +1946,8 @@ fn click(event: Event) {
             player::open_episode(url, None);
         }
         Some("story") => {
-            let expanded = el("seriesStory")
-                .class_list()
-                .toggle("expanded")
+            let expanded = try_el("seriesStory")
+                .and_then(|e| e.class_list().toggle("expanded").ok())
                 .unwrap_or(false);
             button.set_text_content(Some(if expanded {
                 "اختصار القصة"
@@ -2090,17 +1957,15 @@ fn click(event: Event) {
             let _ = button.set_attribute("aria-expanded", &expanded.to_string());
         }
         Some("download") => {
-            let native = native_call("openDownloadUrl", &[url.clone().into()]);
-            if native.is_undefined() {
-                let _ = window().open_with_url_and_target(&url, "_blank");
-            }
+            let sha = button.get_attribute("data-sha").unwrap_or_default();
+            updater::trigger_download(&url, &sha);
         }
         Some("download-backup-file") => {
             let hist = read_records("krmzi_hist");
             let favs = read_records("krmzi_favs");
             let backup = json!({
                 "app": "ZOET",
-                "version": 2,
+                "version": 4,
                 "history": hist,
                 "favorites": favs
             });
@@ -2117,16 +1982,17 @@ fn click(event: Event) {
                             a_el.click();
                         }
                     }
-                    let _ = web_sys::Url::revoke_object_url(&blob_url);
+                    Timeout::new(3000, move || {
+                        let _ = web_sys::Url::revoke_object_url(&blob_url);
+                    })
+                    .forget();
                 }
             }
             notify("تم تنزيل ملف النسخة الاحتياطية (zoet-backup.json)");
         }
         Some("trigger-import-file") => {
-            if let Some(input) = document().get_element_by_id("backupFileInput") {
-                if let Ok(el) = input.dyn_into::<HtmlElement>() {
-                    el.click();
-                }
+            if let Some(input) = try_el("backupFileInput").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                input.click();
             }
         }
         Some("export-backup") => {
@@ -2134,12 +2000,12 @@ fn click(event: Event) {
             let favs = read_records("krmzi_favs");
             let backup = json!({
                 "app": "ZOET",
-                "version": 2,
+                "version": 4,
                 "history": hist,
                 "favorites": favs
             });
             let text_val = serde_json::to_string(&backup).unwrap_or_default();
-            if let Some(textarea) = document().get_element_by_id("backupTextarea") {
+            if let Some(textarea) = try_el("backupTextarea") {
                 let _ = Reflect::set(textarea.as_ref(), &"value".into(), &text_val.clone().into());
             }
             if let Ok(cb) = Reflect::get(window().navigator().as_ref(), &"clipboard".into()) {
@@ -2152,13 +2018,12 @@ fn click(event: Event) {
             notify("تم تجهيز النسخة الاحتياطية ونسخها إلى الحافظة");
         }
         Some("import-backup") => {
-            if let Some(textarea) = document().get_element_by_id("backupTextarea") {
+            if let Some(textarea) = try_el("backupTextarea") {
                 let raw = Reflect::get(textarea.as_ref(), &"value".into())
                     .ok()
                     .and_then(|v| v.as_string())
                     .unwrap_or_default();
-                let raw = raw.trim();
-                if let Ok(data) = serde_json::from_str::<Value>(raw) {
+                if let Ok(data) = serde_json::from_str::<Value>(raw.trim()) {
                     if let Some(hist) = data["history"].as_array() {
                         store("krmzi_hist", &serde_json::to_string(hist).unwrap_or_default());
                         STATE.with(|s| s.borrow_mut().history = hist.clone());
@@ -2168,6 +2033,7 @@ fn click(event: Event) {
                         STATE.with(|s| s.borrow_mut().favorites = favs.clone());
                     }
                     render_library();
+                    render_continue_strip();
                     close_sheet();
                     notify("تم استعادة السجل والمفضلة بنجاح");
                 } else {
@@ -2177,15 +2043,19 @@ fn click(event: Event) {
         }
         Some("season") => {
             if let Some(season) = button.get_attribute("data-season") {
-                let _ = el("seriesEpisodeList").set_attribute("data-season", &season);
-                if let Ok(buttons) = el("sheetSeasonTabs").query_selector_all("button") {
-                    for i in 0..buttons.length() {
-                        if let Some(node) =
-                            buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok())
-                        {
-                            let _ = node
-                                .class_list()
-                                .toggle_with_force("active", node == button);
+                if let Some(list) = try_el("seriesEpisodeList") {
+                    let _ = list.set_attribute("data-season", &season);
+                }
+                if let Some(tabs) = try_el("sheetSeasonTabs") {
+                    if let Ok(buttons) = tabs.query_selector_all("button") {
+                        for i in 0..buttons.length() {
+                            if let Some(node) =
+                                buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok())
+                            {
+                                let _ = node
+                                    .class_list()
+                                    .toggle_with_force("active", node == button);
+                            }
                         }
                     }
                 }
@@ -2195,40 +2065,13 @@ fn click(event: Event) {
         _ => {}
     }
 }
+
 fn search_close_if_open() {
-    if !el("searchOverlay").class_list().contains("hidden") {
+    if is_search_open() {
         search_close();
     }
 }
-fn sync_cinemana_visibility() {
-    let hidden = STATE.with(|state| state.borrow().cinemana_available == Some(false));
-    if let Ok(buttons) = document().query_selector_all("[data-source=\"cinemana\"],[data-pref-source=\"cinemana\"]") {
-        for i in 0..buttons.length() {
-            if let Some(button) = buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-                let _ = button.class_list().toggle_with_force("hidden", hidden);
-            }
-        }
-    }
-}
-fn update_source() {
-    let source = STATE.with(|state| state.borrow().source.clone());
-    if let Some(root) = document().document_element() {
-        let _ = root.set_attribute("data-active-source", &source);
-    }
-    if let Ok(buttons) = document().query_selector_all("[data-source],[data-pref-source]") {
-        for i in 0..buttons.length() {
-            if let Some(button) = buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-                let attr = button
-                    .get_attribute("data-source")
-                    .or_else(|| button.get_attribute("data-pref-source"));
-                let active = attr.as_deref() == Some(&source);
-                let _ = button.class_list().toggle_with_force("active", active);
-                let _ = button.set_attribute("aria-pressed", &active.to_string());
-            }
-        }
-    }
-    sync_cinemana_visibility();
-}
+
 fn open_backup_sheet() {
     open_sheet(
         "النسخ الاحتياطي ونقل البيانات",
@@ -2256,6 +2099,7 @@ fn open_backup_sheet() {
         ),
     );
 }
+
 fn apply_display() {
     let saved_display = storage("zoet_display").or_else(|| storage("otium_display"));
     let pref = saved_display.as_deref().unwrap_or("auto");
@@ -2280,46 +2124,39 @@ fn apply_display() {
     } else {
         "mobile"
     };
-    let _ = document()
-        .document_element()
-        .unwrap()
-        .set_attribute("data-display", mode_str);
-    if document().get_element_by_id("desktopWindowControls").is_some() {
-        show("desktopWindowControls", false);
+    if let Some(root) = document().document_element() {
+        let _ = root.set_attribute("data-display", mode_str);
     }
     let active_pref = saved_display.unwrap_or("auto".into());
-    if let Some(select) = document()
-        .get_element_by_id("displayModeSelect")
-        .and_then(|element| element.dyn_into::<web_sys::HtmlSelectElement>().ok())
+    if let Some(select) =
+        try_el("displayModeSelect").and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
     {
         select.set_value(&active_pref);
     }
     if let Ok(pills) = document().query_selector_all("[data-pref-display]") {
         for i in 0..pills.length() {
             if let Some(pill) = pills.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-                let active = pill.get_attribute("data-pref-display").as_deref() == Some(&active_pref);
+                let active =
+                    pill.get_attribute("data-pref-display").as_deref() == Some(&active_pref);
                 let _ = pill.class_list().toggle_with_force("active", active);
                 let _ = pill.set_attribute("aria-pressed", &active.to_string());
             }
         }
     }
-    if document().get_element_by_id("catalogueTabs").is_some() {
-        let view = current_view();
-        show(
-            "catalogueTabs",
-            tv || view == "series" || view == "movies",
-        );
-    }
+    let view = current_view();
+    show("catalogueTabs", tv || view == "series" || view == "movies");
 }
+
 fn native_bool(method: &str) -> bool {
     native_call(method, &[]).as_bool().unwrap_or(false)
 }
+
 pub fn native_call(method: &str, args: &[JsValue]) -> JsValue {
     let bridge =
         Reflect::get(window().as_ref(), &"KrmziBridge".into()).unwrap_or(JsValue::UNDEFINED);
     let Some(function) = Reflect::get(&bridge, &method.into())
         .ok()
-        .and_then(|v| v.dyn_into::<Function>().ok())
+        .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
     else {
         return JsValue::UNDEFINED;
     };
@@ -2331,11 +2168,12 @@ pub fn native_call(method: &str, args: &[JsValue]) -> JsValue {
         .apply(&bridge, &array)
         .unwrap_or(JsValue::UNDEFINED)
 }
+
 fn back() -> bool {
-    if !el("sheetBackdrop").class_list().contains("hidden") {
+    if is_sheet_open() {
         close_sheet();
         true
-    } else if !el("searchOverlay").class_list().contains("hidden") {
+    } else if is_search_open() {
         search_close();
         true
     } else if player::is_open() {
@@ -2345,6 +2183,7 @@ fn back() -> bool {
         false
     }
 }
+
 fn keyboard(event: KeyboardEvent) {
     let editable = event
         .target()
@@ -2355,7 +2194,7 @@ fn keyboard(event: KeyboardEvent) {
         });
     if event.key() == "F11" {
         event.prevent_default();
-        let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { const win = window.__TAURI__.webviewWindow.getCurrentWebviewWindow(); win.isFullscreen().then(f => win.setFullscreen(!f)); } else { const doc = document; if (doc.fullscreenElement) { doc.exitFullscreen(); } else { doc.documentElement.requestFullscreen(); } }");
+        toggle_browser_fullscreen();
         return;
     }
     if ["Escape", "BrowserBack", "GoBack"].contains(&event.key().as_str())
@@ -2363,44 +2202,48 @@ fn keyboard(event: KeyboardEvent) {
     {
         if back() {
             event.prevent_default();
+            event.stop_immediate_propagation();
             return;
         }
-        if event.key() == "Escape" {
-            let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { const win = window.__TAURI__.webviewWindow.getCurrentWebviewWindow(); win.isFullscreen().then(f => { if (f) win.setFullscreen(false); }); } else if (document.fullscreenElement) { document.exitFullscreen(); }");
+        if event.key() == "Escape" && document().fullscreen_element().is_some() {
+            document().exit_fullscreen();
             return;
         }
         return;
     }
-    if event.key() == "Tab" && !el("sheetBackdrop").class_list().contains("hidden") {
-        let nodes = el("sheetBackdrop")
-            .query_selector_all(
+    if event.key() == "Tab" && is_sheet_open() {
+        if let Some(backdrop) = try_el("sheetBackdrop") {
+            if let Ok(nodes) = backdrop.query_selector_all(
                 "button,input,select,textarea,a[href],[tabindex]:not([tabindex='-1'])",
-            )
-            .unwrap();
-        let nodes = (0..nodes.length())
-            .filter_map(|i| nodes.item(i)?.dyn_into::<HtmlElement>().ok())
-            .filter(|e| e.offset_height() > 0 && !e.has_attribute("disabled"))
-            .collect::<Vec<_>>();
-        if let (Some(first), Some(last)) = (nodes.first(), nodes.last()) {
-            let focused = document().active_element();
-            let outside = !nodes
-                .iter()
-                .any(|node| focused.as_ref() == Some(node.as_ref()));
-            if event.shift_key() && (outside || focused.as_ref() == Some(first.as_ref())) {
-                event.prevent_default();
-                let _ = last.focus();
-            } else if !event.shift_key() && (outside || focused.as_ref() == Some(last.as_ref())) {
-                event.prevent_default();
-                let _ = first.focus();
+            ) {
+                let nodes = (0..nodes.length())
+                    .filter_map(|i| nodes.item(i)?.dyn_into::<HtmlElement>().ok())
+                    .filter(|e| e.offset_height() > 0 && !e.has_attribute("disabled"))
+                    .collect::<Vec<_>>();
+                if let (Some(first), Some(last)) = (nodes.first(), nodes.last()) {
+                    let focused = document().active_element();
+                    let outside = !nodes
+                        .iter()
+                        .any(|node| focused.as_ref() == Some(node.as_ref()));
+                    if event.shift_key() && (outside || focused.as_ref() == Some(first.as_ref())) {
+                        event.prevent_default();
+                        let _ = last.focus();
+                    } else if !event.shift_key()
+                        && (outside || focused.as_ref() == Some(last.as_ref()))
+                    {
+                        event.prevent_default();
+                        let _ = first.focus();
+                    }
+                }
             }
         }
     }
     if !player::is_open()
         && ((!editable && event.key() == "/")
-            || (event.ctrl_key() && event.key().to_ascii_lowercase() == "k"))
+            || (event.ctrl_key() && event.key().eq_ignore_ascii_case("k")))
     {
         event.prevent_default();
-        if let Some(desk_input) = document().get_element_by_id("desktopSearchInput") {
+        if let Some(desk_input) = try_el("desktopSearchInput") {
             if desk_input
                 .dyn_into::<HtmlElement>()
                 .map(|e| e.offset_height() > 0)
@@ -2417,630 +2260,43 @@ fn keyboard(event: KeyboardEvent) {
         open_controls_guide();
         return;
     }
-    if document()
-        .document_element()
-        .unwrap()
-        .get_attribute("data-display")
-        .as_deref()
-        == Some("tv")
+    if is_tv_mode()
         && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].contains(&event.key().as_str())
         && !editable
     {
-        remote_focus(&event);
+        tv_nav::remote_focus(&event);
     }
-}
-fn remote_focus(event: &KeyboardEvent) {
-    if player::is_open() && el("sheetBackdrop").class_list().contains("hidden") {
-        return;
-    }
-    event.prevent_default();
-    remote_focus_key(&event.key());
-}
-fn tv_scroll_into_view(target: &HtmlElement) {
-    let Ok(Some(scroller)) =
-        target.closest("#seriesEpisodeList, .sheet-content, #searchScrollArea, #contentCanvas")
-    else {
-        return;
-    };
-    let tr = target.get_bounding_client_rect();
-    let sr = scroller.get_bounding_client_rect();
-    let pad = 64.0;
-    let cur = scroller.scroll_top() as f64;
-    if tr.top() < sr.top() + pad {
-        scroller.set_scroll_top((cur - (sr.top() + pad - tr.top())).max(0.) as i32);
-    } else if tr.bottom() > sr.bottom() - pad {
-        scroller.set_scroll_top((cur + (tr.bottom() - (sr.bottom() - pad))).max(0.) as i32);
-    }
-}
-fn grid_columns(grid: &Element) -> usize {
-    let width = grid.client_width();
-    let width = if width > 0 {
-        width as f64
-    } else {
-        window()
-            .inner_width()
-            .ok()
-            .and_then(|v| v.as_f64())
-            .unwrap_or(1280.0)
-    };
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    if is_tv {
-        ((width + 20.0) / 250.0).floor().max(1.0) as usize
-    } else if width >= 1024.0 {
-        ((width + 16.0) / 200.0).floor().max(1.0) as usize
-    } else {
-        ((width + 12.0) / 140.0).floor().max(1.0) as usize
-    }
-}
-fn grid_navigate(grid: &Element, current: &Element, key: &str) -> bool {
-    let children = grid.children();
-    let len = children.length() as usize;
-    if len == 0 {
-        return false;
-    }
-    let idx = current
-        .get_attribute("data-index")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or_else(|| {
-            let mut c = 0;
-            let mut p = current.previous_element_sibling();
-            while let Some(prev) = p {
-                c += 1;
-                p = prev.previous_element_sibling();
-            }
-            c
-        });
-    if idx >= len {
-        return false;
-    }
-    let cols = grid_columns(grid).max(1);
-    let is_rtl = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("dir"))
-        .as_deref()
-        != Some("ltr");
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    let target_idx: Option<usize> = match key {
-        "ArrowLeft" | "ArrowRight" => {
-            let step_next = if is_rtl {
-                key == "ArrowLeft"
-            } else {
-                key == "ArrowRight"
-            };
-            if step_next {
-                if idx + 1 < len && (idx + 1) % cols != 0 {
-                    Some(idx + 1)
-                } else {
-                    return true;
-                }
-            } else if idx % cols != 0 {
-                Some(idx - 1)
-            } else if is_tv && grid.id() == "seriesEpisodeList" {
-                if let Some(resume_btn) = document().query_selector(".series-resume-btn").ok().flatten() {
-                    if let Ok(elem) = resume_btn.dyn_into::<HtmlElement>() {
-                        let _ = elem.focus();
-                        return true;
-                    }
-                }
-                return true;
-            } else {
-                return true;
-            }
-        }
-        "ArrowDown" => {
-            if idx + cols < len {
-                Some(idx + cols)
-            } else if idx / cols < (len - 1) / cols {
-                Some(len - 1)
-            } else {
-                None
-            }
-        }
-        "ArrowUp" => {
-            if idx >= cols {
-                Some(idx - cols)
-            } else if is_tv && grid.id() == "seriesEpisodeList" {
-                if let Some(tab) = document().query_selector(".season-tab.active, .season-tab").ok().flatten() {
-                    if let Ok(elem) = tab.dyn_into::<HtmlElement>() {
-                        let _ = elem.focus();
-                        return true;
-                    }
-                }
-                None
-            } else if is_tv {
-                let top_btn = if el("tabMovies").class_list().contains("active") {
-                    "tabMovies"
-                } else if el("tabSeries").class_list().contains("active") {
-                    "tabSeries"
-                } else {
-                    "tvSearchBtn"
-                };
-                focus(top_btn);
-                if let Ok(Some(canvas)) = grid.closest("#contentCanvas") {
-                    canvas.set_scroll_top(0);
-                }
-                return true;
-            } else {
-                None
-            }
-        }
-        _ => None,
-    };
-    let Some(next_i) = target_idx else {
-        return false;
-    };
-    if let Some(next_el) = children
-        .item(next_i as u32)
-        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
-    {
-        let _ = next_el.focus();
-        if next_i < cols && matches!(grid.id().as_str(), "seriesGrid" | "moviesGrid") {
-            if let Ok(Some(canvas)) = grid.closest("#contentCanvas") {
-                canvas.set_scroll_top(0);
-                return true;
-            }
-        }
-        tv_scroll_into_view(&next_el);
-        return true;
-    }
-    false
-}
-fn list_navigate(current: &Element, key: &str) -> bool {
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    if is_tv {
-        if key == "ArrowRight" {
-            if let Some(resume_btn) = document()
-                .query_selector(".series-resume-btn")
-                .ok()
-                .flatten()
-            {
-                if let Ok(elem) = resume_btn.dyn_into::<HtmlElement>() {
-                    let _ = elem.focus();
-                    return true;
-                }
-            }
-        }
-        if key == "ArrowUp" && current.previous_element_sibling().is_none() {
-            if let Some(season_tab) = document()
-                .query_selector(".season-tab.active, .season-tab")
-                .ok()
-                .flatten()
-            {
-                if let Ok(elem) = season_tab.dyn_into::<HtmlElement>() {
-                    let _ = elem.focus();
-                    return true;
-                }
-            }
-        }
-    }
-    let sibling = match key {
-        "ArrowDown" => current.next_element_sibling(),
-        "ArrowUp" => current.previous_element_sibling(),
-        _ => return false,
-    };
-    if let Some(next_el) = sibling.and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
-        let _ = next_el.focus();
-        tv_scroll_into_view(&next_el);
-        return true;
-    }
-    key == "ArrowDown"
-}
-fn is_grid_edge_tile(node: &Element) -> bool {
-    if !node.class_list().contains("series-tile") {
-        return true;
-    }
-    let mut from_start = 0;
-    let mut cur = node.previous_element_sibling();
-    while from_start < 16 {
-        let Some(p) = cur else {
-            return true;
-        };
-        from_start += 1;
-        cur = p.previous_element_sibling();
-    }
-    let mut from_end = 0;
-    let mut cur_n = node.next_element_sibling();
-    while from_end < 16 {
-        let Some(n) = cur_n else {
-            return true;
-        };
-        from_end += 1;
-        cur_n = n.next_element_sibling();
-    }
-    false
-}
-pub fn remote_focus_key(key: &str) {
-    let is_tv = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-display"))
-        .as_deref()
-        == Some("tv");
-    let root = if !el("sheetBackdrop").class_list().contains("hidden") {
-        el("sheetBackdrop")
-    } else if !el("searchOverlay").class_list().contains("hidden") {
-        el("searchOverlay")
-    } else {
-        el("appFrame")
-    };
-    let current = document().active_element();
-    let current = match current {
-        Some(ref elem) if elem.tag_name() != "BODY" && elem.tag_name() != "HTML" => Some(elem),
-        _ => None,
-    };
-    if let Some(curr) = current {
-        if is_tv && key == "ArrowDown" {
-            let in_top = curr.closest(".top-nav").ok().flatten().is_some()
-                || curr.id() == "tabSeries"
-                || curr.id() == "tabMovies"
-                || curr.id() == "tvLibraryBtn"
-                || curr.id() == "tvSearchBtn"
-                || curr.id() == "tvSettingsBtn";
-            if in_top {
-                let grid_id = "seriesGrid";
-                if let Some(first_card) = el(grid_id)
-                    .first_element_child()
-                    .and_then(|e| e.dyn_into::<HtmlElement>().ok())
-                {
-                    let _ = first_card.focus();
-                    tv_scroll_into_view(&first_card);
-                    return;
-                }
-            }
-        }
-        if is_tv && curr.class_list().contains("series-resume-btn") && key == "ArrowLeft" {
-            if let Some(first_ep) = document()
-                .query_selector(".sheet-episode-grid .episode-card")
-                .ok()
-                .flatten()
-            {
-                if let Ok(elem) = first_ep.dyn_into::<HtmlElement>() {
-                    let _ = elem.focus();
-                    tv_scroll_into_view(&elem);
-                    return;
-                }
-            }
-        }
-        if is_tv && curr.class_list().contains("season-tab") && key == "ArrowDown" {
-            if let Some(first_ep) = document()
-                .query_selector(".sheet-episode-grid .episode-card")
-                .ok()
-                .flatten()
-            {
-                if let Ok(elem) = first_ep.dyn_into::<HtmlElement>() {
-                    let _ = elem.focus();
-                    tv_scroll_into_view(&elem);
-                    return;
-                }
-            }
-        }
-        if let Ok(Some(grid)) = curr.closest(".media-grid") {
-            if grid_navigate(&grid, curr, key) {
-                return;
-            }
-        }
-        if curr.class_list().contains("episode-card") && list_navigate(curr, key) {
-            return;
-        }
-    }
-    let Ok(nodes) = root.query_selector_all("button,input,select,textarea,a[href],[tabindex]:not([tabindex='-1'])") else {
-        return;
-    };
-    let nodes = (0..nodes.length())
-        .filter_map(|i| nodes.item(i)?.dyn_into::<HtmlElement>().ok())
-        .filter(|n| {
-            is_grid_edge_tile(n.as_ref())
-                && n.offset_height() > 0
-                && !n.has_attribute("disabled")
-                && n.closest(".hidden").ok().flatten().is_none()
-                && !(is_tv && n.id() == "sheetEpisodeSearch")
-        })
-        .collect::<Vec<_>>();
-    let Some(current) = current else {
-        if let Some(first) = nodes.first() {
-            let _ = first.focus();
-            tv_scroll_into_view(first);
-        }
-        return;
-    };
-    let rect = current.get_bounding_client_rect();
-    let horizontal = key == "ArrowLeft" || key == "ArrowRight";
-    let sign = if key == "ArrowLeft" || key == "ArrowUp" {
-        -1.
-    } else {
-        1.
-    };
-    let mut ranked = nodes
-        .iter()
-        .filter(|node| node.unchecked_ref::<Element>() != current)
-        .filter_map(|node| {
-            let r = node.get_bounding_client_rect();
-            let dx = r.x() + r.width() / 2. - rect.x() - rect.width() / 2.;
-            let dy = r.y() + r.height() / 2. - rect.y() - rect.height() / 2.;
-            let p = if horizontal { dx } else { dy } * sign;
-            let side = if horizontal { dy.abs() } else { dx.abs() };
-            if p > 1.5 {
-                Some((p + side * 1.5, node))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((_, next)) = ranked.first() {
-        let _ = next.focus();
-        tv_scroll_into_view(next);
-    }
-}
-fn parse_version(v: &str) -> Vec<u32> {
-    v.trim_start_matches('v')
-        .split('.')
-        .map(|n| n.parse::<u32>().unwrap_or(0))
-        .collect()
 }
 
-fn check_updates(manual: bool) {
-    if manual {
-        text("checkUpdateBtnText", "جاري الفحص…");
-    }
-    spawn_local(async move {
-        let result = api::request_json(
-            "https://api.github.com/repos/XRTM8/ZOET/releases/latest",
-            None,
-        )
-        .await;
-        match result {
-            Ok(data) => {
-                let version = s(&data, "tag_name");
-                let remote = parse_version(&version);
-                let local = parse_version(APP_VERSION);
-                if remote.is_empty() || remote <= local {
-                    if manual {
-                        notify("أنت تستخدم آخر إصدار");
-                    }
-                } else {
-                    let ua = window()
-                        .navigator()
-                        .user_agent()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    let ext = if ua.contains("windows") && !ua.contains("android") {
-                        ".exe"
-                    } else {
-                        ".apk"
-                    };
-                    let url = data["assets"]
-                        .as_array()
-                        .and_then(|rows| {
-                            rows.iter()
-                                .find(|v| s(v, "name").ends_with(ext))
-                                .or_else(|| rows.iter().find(|v| s(v, "name").ends_with(".apk")))
-                        })
-                        .map(|v| s(v, "browser_download_url"));
-                    if let Some(url) = url {
-                        open_sheet(
-                            "تحديث التطبيق",
-                            &format!(
-                                "<p>{}</p><p class=\"changelog-container\">{}</p><button class=\"load-more-btn\" data-action=\"download\" data-url=\"{}\">تنزيل وتثبيت التحديث الآن</button>",
-                                esc(&version),
-                                esc(&s(&data, "body")),
-                                esc(&url)
-                            ),
-                        );
-                    }
-                }
-            }
-            _ => {
-                if manual {
-                    notify("تعذّر فحص التحديث الآن");
-                }
-            }
-        }
-        if manual {
-            text("checkUpdateBtnText", "بحث عن تحديث");
-        }
-    });
-}
-
-fn check_updates_manual() {
-    check_updates(true);
-}
-
-fn check_updates_auto() {
-    let last = storage("zoet_update_checked")
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(0.0);
-    let now = js_sys::Date::now();
-    if now - last < 3_600_000.0 {
-        return;
-    }
-    store("zoet_update_checked", &now.to_string());
-    check_updates(false);
-}
-pub fn init() {
-    if window().location().hostname().unwrap_or_default() != "appassets.androidplatform.net" {
-        spawn_local(async move {
-            let _ = wasm_bindgen_futures::JsFuture::from(
-                window().navigator().service_worker().register("sw.js"),
-            )
-            .await;
-        });
-    }
-    apply_display();
-    update_source();
-    text("installedVersionText", &format!("v{APP_VERSION}"));
-    on("tabSeries", "click", |_| set_view("series"));
-    on("tabMovies", "click", |_| set_view("movies"));
-    on("openLibraryBtn", "click", |_| set_view("library"));
-    on("brandBtn", "click", |_| set_view("series"));
-    if document().get_element_by_id("navCatalogBtn").is_some() {
-        on("navCatalogBtn", "click", |_| {
-            let (curr, last) = STATE.with(|s| {
-                let s = s.borrow();
-                (s.view.clone(), s.last_catalog_view.clone())
-            });
-            if curr == "series" || curr == "movies" {
-                let opts = web_sys::ScrollToOptions::new();
-                opts.set_top(0.0);
-                opts.set_behavior(web_sys::ScrollBehavior::Smooth);
-                el("contentCanvas").scroll_to_with_scroll_to_options(&opts);
-            } else {
-                set_view(&last);
-            }
-        });
-    }
-    if document().get_element_by_id("openSettingsBtn").is_some() {
-        on("openSettingsBtn", "click", |_| set_view("settings"));
-    }
-    if document().get_element_by_id("tvLibraryBtn").is_some() {
-        on("tvLibraryBtn", "click", |_| set_view("library"));
-        on("tvSettingsBtn", "click", |_| set_view("settings"));
-        on("tvSearchBtn", "click", |_| search_open());
-    }
-    if document().get_element_by_id("deskTabSeries").is_some() {
-        on("deskTabSeries", "click", |_| set_view("series"));
-        on("deskTabMovies", "click", |_| set_view("movies"));
-        on("deskTabLibrary", "click", |_| set_view("library"));
-        on("deskBrandBtn", "click", |_| set_view("series"));
-        on("deskControlsHelpBtn", "click", |_| open_controls_guide());
-    }
-    if document().get_element_by_id("winMinimizeBtn").is_some() {
-        on("winMinimizeBtn", "click", |_| {
-            let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { window.__TAURI__.webviewWindow.getCurrentWebviewWindow().minimize(); } else if (window.__TAURI__?.window) { window.__TAURI__.window.getCurrentWindow().minimize(); }");
-            if player::is_open() {
-                player::close();
-            }
-        });
-        on("winMaximizeBtn", "click", |_| {
-            let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { window.__TAURI__.webviewWindow.getCurrentWebviewWindow().toggleMaximize(); } else if (window.__TAURI__?.window) { window.__TAURI__.window.getCurrentWindow().toggleMaximize(); } else { const doc = document; if (doc.fullscreenElement) { doc.exitFullscreen(); } else { doc.documentElement.requestFullscreen(); } }");
-        });
-        on("winCloseBtn", "click", |_| {
-            let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { window.__TAURI__.webviewWindow.getCurrentWebviewWindow().close(); } else if (window.__TAURI__?.window) { window.__TAURI__.window.getCurrentWindow().close(); } else { window.close(); }");
-        });
-    }
-    let toggle_fs = |_| {
-        let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { const win = window.__TAURI__.webviewWindow.getCurrentWebviewWindow(); win.isFullscreen().then(f => win.setFullscreen(!f)); } else { const doc = document; if (doc.fullscreenElement) { doc.exitFullscreen(); } else { doc.documentElement.requestFullscreen(); } }");
-    };
-    if document().get_element_by_id("fullscreenToggleBtn").is_some() {
-        on("fullscreenToggleBtn", "click", toggle_fs);
-    }
-    if document().get_element_by_id("tvFullscreenBtn").is_some() {
-        on("tvFullscreenBtn", "click", toggle_fs);
-    }
-    if document().get_element_by_id("desktopSearchInput").is_some() {
-        let sync_desktop_search = |immediate: bool| {
-            if let Some(desk_input) = document()
-                .get_element_by_id("desktopSearchInput")
-                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
-            {
-                let val = desk_input.value();
-                if let Some(overlay_input) = document()
-                    .get_element_by_id("overlaySearchInput")
-                    .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
-                {
-                    overlay_input.set_value(&val);
-                }
-                search_open();
-                schedule_search(immediate);
-            }
-        };
-        on("desktopSearchInput", "input", move |_| sync_desktop_search(false));
-        on("desktopSearchInput", "keydown", move |event| {
-            let event: KeyboardEvent = event.unchecked_into();
-            if event.key() == "Enter" {
-                event.prevent_default();
-                sync_desktop_search(true);
-            }
-        });
-    }
-    on("openSearchBtn", "click", |_| search_open());
-    on("closeSearchOverlay", "click", |_| search_close());
-    if document().get_element_by_id("clearSearchBtn").is_some() {
-        on("clearSearchBtn", "click", |_| {
-            for id in ["overlaySearchInput", "desktopSearchInput"] {
-                if let Some(input) = document()
-                    .get_element_by_id(id)
-                    .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
-                {
-                    input.set_value("");
-                }
-            }
-            schedule_search(false);
-            focus("overlaySearchInput");
-        });
-    }
-    on("overlaySearchInput", "input", |_| schedule_search(false));
-    on("overlaySearchInput", "keydown", |event| {
-        let event: KeyboardEvent = event.unchecked_into();
-        match event.key().as_str() {
-            "Enter" => {
-                event.prevent_default();
-                schedule_search(true);
-                let is_tv = document()
-                    .document_element()
-                    .and_then(|e| e.get_attribute("data-display"))
-                    .as_deref()
-                    == Some("tv");
-                let wide = window()
-                    .inner_width()
-                    .ok()
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.)
-                    >= 1024.;
-                if !is_tv && !wide {
-                    if let Some(input) = document()
-                        .get_element_by_id("overlaySearchInput")
-                        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
-                    {
-                        let _ = input.blur();
-                    }
-                }
-            }
-            "ArrowDown" => {
-                let is_tv = document()
-                    .document_element()
-                    .and_then(|e| e.get_attribute("data-display"))
-                    .as_deref()
-                    == Some("tv");
-                if is_tv {
-                    event.prevent_default();
-                    for sel in [
-                        "#searchTypeFilters .search-filter-pill.active",
-                        "#searchGrid .series-tile",
-                        "#searchRecentList .search-chip",
-                        "#searchQuickList .search-chip",
-                    ] {
-                        if let Ok(Some(node)) = document().query_selector(sel) {
-                            if let Ok(el) = node.dyn_into::<HtmlElement>() {
-                                let _ = el.focus();
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    });
-    on("loadMoreSeriesBtn", "click", |_| load_listing(false, false));
-    on("loadMoreSearchBtn", "click", |_| load_listing(true, false));
-    on("contentCanvas", "scroll", |_| {
-        if let Ok(canvas) = el("contentCanvas").dyn_into::<web_sys::HtmlElement>() {
+fn register_scroll_and_dock() {
+    let last_scroll = std::rc::Rc::new(std::cell::Cell::new(0i32));
+    let last_scroll_clone = last_scroll.clone();
+    on("contentCanvas", "scroll", move |_| {
+        if let Some(canvas) = try_el("contentCanvas").and_then(|e| e.dyn_into::<HtmlElement>().ok())
+        {
             let scroll_top = canvas.scroll_top();
             let scroll_height = canvas.scroll_height();
             let client_height = canvas.client_height();
-            if scroll_height > client_height + 120 && scroll_height - scroll_top - client_height < 350 {
+            let remaining = scroll_height - scroll_top - client_height;
+
+            let wide = window()
+                .inner_width()
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(400.);
+            if wide < 620.0 {
+                let prev = last_scroll_clone.get();
+                let view = current_view();
+                let in_catalog = view == "series" || view == "movies";
+                if !in_catalog || scroll_top < 60 || remaining < 160 || scroll_top - prev < -8 {
+                    class("floatingDockWrap", "dock-scroll-hidden", false);
+                } else if scroll_top > 140 && scroll_top - prev > 12 {
+                    class("floatingDockWrap", "dock-scroll-hidden", true);
+                }
+                last_scroll_clone.set(scroll_top);
+            }
+
+            if scroll_height > client_height + 120 && remaining < 350 {
                 let should_load = STATE.with(|state| {
                     let state = state.borrow();
                     (state.view == "series" || state.view == "movies")
@@ -3053,51 +2309,188 @@ pub fn init() {
             }
         }
     });
-    if let Some(search_area) = document().get_element_by_id("searchScrollArea") {
-        listen(search_area.as_ref(), "scroll", |_| {
-            if let Ok(area) = el("searchScrollArea").dyn_into::<web_sys::HtmlElement>() {
-                let scroll_top = area.scroll_top();
-                let scroll_height = area.scroll_height();
-                let client_height = area.client_height();
-                if scroll_height > client_height + 120 && scroll_height - scroll_top - client_height < 350 {
-                    let should_load = STATE.with(|state| {
-                        let state = state.borrow();
-                        state.search.pending == 0
-                            && state.search.pages.values().any(|p| p.next.is_some() && !p.failed)
-                    });
-                    if should_load {
-                        load_listing(true, false);
+    on("searchScrollArea", "scroll", |_| {
+        if let Some(area) =
+            try_el("searchScrollArea").and_then(|e| e.dyn_into::<HtmlElement>().ok())
+        {
+            let scroll_top = area.scroll_top();
+            let scroll_height = area.scroll_height();
+            let client_height = area.client_height();
+            if scroll_height > client_height + 120 && scroll_height - scroll_top - client_height < 350
+            {
+                let should_load = STATE.with(|state| {
+                    let state = state.borrow();
+                    state.search.pending == 0
+                        && state
+                            .search
+                            .pages
+                            .values()
+                            .any(|p| p.next.is_some() && !p.failed)
+                });
+                if should_load {
+                    load_listing(true, false);
+                }
+            }
+        }
+    });
+}
+
+pub fn init() {
+    if window().location().hostname().unwrap_or_default() != "appassets.androidplatform.net" {
+        spawn_local(async move {
+            let _ = wasm_bindgen_futures::JsFuture::from(
+                window().navigator().service_worker().register("sw.js"),
+            )
+            .await;
+        });
+    }
+    apply_display();
+    text("installedVersionText", &format!("v{}", updater::APP_VERSION));
+    on("tabSeries", "click", |_| set_view("series"));
+    on("tabMovies", "click", |_| set_view("movies"));
+    on("openLibraryBtn", "click", |_| set_view("library"));
+    on("brandBtn", "click", |_| set_view("series"));
+    on("navCatalogBtn", "click", |_| {
+        let (curr, last) = STATE.with(|s| {
+            let s = s.borrow();
+            (s.view.clone(), s.last_catalog_view.clone())
+        });
+        if curr == "series" || curr == "movies" {
+            let opts = web_sys::ScrollToOptions::new();
+            opts.set_top(0.0);
+            opts.set_behavior(web_sys::ScrollBehavior::Smooth);
+            if let Some(canvas) = try_el("contentCanvas") {
+                canvas.scroll_to_with_scroll_to_options(&opts);
+            }
+        } else {
+            set_view(&last);
+        }
+    });
+    on("openSettingsBtn", "click", |_| set_view("settings"));
+    on("tvLibraryBtn", "click", |_| set_view("library"));
+    on("tvSettingsBtn", "click", |_| set_view("settings"));
+    on("tvSearchBtn", "click", |_| search_open());
+    on("deskTabSeries", "click", |_| set_view("series"));
+    on("deskTabMovies", "click", |_| set_view("movies"));
+    on("deskTabLibrary", "click", |_| set_view("library"));
+    on("deskBrandBtn", "click", |_| set_view("series"));
+    on("deskControlsHelpBtn", "click", |_| open_controls_guide());
+    on("fullscreenToggleBtn", "click", |_| toggle_browser_fullscreen());
+    on("tvFullscreenBtn", "click", |_| toggle_browser_fullscreen());
+
+    on("genreFilterSelect", "change", |_| {
+        if let Some(sel) =
+            try_el("genreFilterSelect").and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        {
+            STATE.with(|s| s.borrow_mut().filter.genre = sel.value());
+            render_listing(false);
+        }
+    });
+    on("sortFilterSelect", "change", |_| {
+        if let Some(sel) =
+            try_el("sortFilterSelect").and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        {
+            STATE.with(|s| s.borrow_mut().filter.sort = sel.value());
+            render_listing(false);
+        }
+    });
+
+    let sync_desktop_search = |immediate: bool| {
+        if let Some(desk_input) =
+            try_el("desktopSearchInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        {
+            let val = desk_input.value();
+            if let Some(overlay_input) =
+                try_el("overlaySearchInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+            {
+                overlay_input.set_value(&val);
+            }
+            search_open();
+            schedule_search(immediate);
+        }
+    };
+    on("desktopSearchInput", "input", move |_| sync_desktop_search(false));
+    on("desktopSearchInput", "keydown", move |event| {
+        let event: KeyboardEvent = event.unchecked_into();
+        if event.key() == "Enter" {
+            event.prevent_default();
+            sync_desktop_search(true);
+        }
+    });
+
+    on("openSearchBtn", "click", |_| search_open());
+    on("closeSearchOverlay", "click", |_| search_close());
+    on("clearSearchBtn", "click", |_| {
+        for id in ["overlaySearchInput", "desktopSearchInput"] {
+            if let Some(input) = try_el(id).and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+                input.set_value("");
+            }
+        }
+        schedule_search(false);
+        focus("overlaySearchInput");
+    });
+    on("overlaySearchInput", "input", |_| schedule_search(false));
+    on("overlaySearchInput", "keydown", |event| {
+        let event: KeyboardEvent = event.unchecked_into();
+        match event.key().as_str() {
+            "Enter" => {
+                event.prevent_default();
+                schedule_search(true);
+                let wide = window()
+                    .inner_width()
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.)
+                    >= 1024.;
+                if !is_tv_mode() && !wide {
+                    if let Some(input) =
+                        try_el("overlaySearchInput").and_then(|e| e.dyn_into::<HtmlElement>().ok())
+                    {
+                        let _ = input.blur();
                     }
                 }
             }
-        });
-    }
+            "ArrowDown" if is_tv_mode() => {
+                event.prevent_default();
+                for sel in [
+                    "#searchTypeFilters .search-filter-pill.active",
+                    "#searchGrid .series-tile",
+                    "#searchRecentList .search-chip",
+                    "#searchQuickList .search-chip",
+                ] {
+                    if let Ok(Some(node)) = document().query_selector(sel) {
+                        if let Ok(el) = node.dyn_into::<HtmlElement>() {
+                            let _ = el.focus();
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+    on("loadMoreSeriesBtn", "click", |_| load_listing(false, false));
+    on("loadMoreSearchBtn", "click", |_| load_listing(true, false));
+    register_scroll_and_dock();
+
     on("retryBtn", "click", |_| load_listing(false, false));
-    on("switchToSeriesBtn", "click", |_| set_view("series"));
     on("closeSheetBtn", "click", |_| close_sheet());
     on("sheetBackdrop", "click", |event| {
-        if event.target().as_ref() == Some(el("sheetBackdrop").as_ref()) {
+        if event.target().as_ref() == try_el("sheetBackdrop").as_ref().map(|e| e.as_ref()) {
             close_sheet();
         }
     });
-    on("manualCheckUpdateBtn", "click", |_| check_updates_manual());
+    on("manualCheckUpdateBtn", "click", |_| updater::check_updates_manual());
     spawn_local(async move {
         let promise = js_sys::Promise::new(&mut |resolve, _| {
             let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 4000);
         });
         let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
-        check_updates_auto();
+        updater::check_updates_auto();
     });
     on("backupDataBtn", "click", |_| open_backup_sheet());
-    on("clearHistoryBtn", "click", |_| {
-        STATE.with(|state| state.borrow_mut().history.clear());
-        store("krmzi_hist", "[]");
-        render_continue_strip();
-        render_library();
-        notify("تم مسح سجل المشاهدة");
-    });
-    if document().get_element_by_id("settingsClearHistoryBtn").is_some() {
-        on("settingsClearHistoryBtn", "click", |_| {
+    for btn_id in ["clearHistoryBtn", "settingsClearHistoryBtn"] {
+        on(btn_id, "click", |_| {
             STATE.with(|state| state.borrow_mut().history.clear());
             store("krmzi_hist", "[]");
             render_continue_strip();
@@ -3106,79 +2499,74 @@ pub fn init() {
         });
     }
     on("displayModeSelect", "change", |_| {
-        let select = el("displayModeSelect")
-            .dyn_into::<web_sys::HtmlSelectElement>()
-            .unwrap();
-        let val = select.value();
-        store("zoet_display", &val);
-        store("otium_display", &val);
-        if val == "tv" {
-            let _ = js_sys::eval("if (window.__TAURI__?.webviewWindow) { window.__TAURI__.webviewWindow.getCurrentWebviewWindow().setFullscreen(true); } else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen(); }");
+        if let Some(select) = try_el("displayModeSelect")
+            .and_then(|e| e.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        {
+            let val = select.value();
+            store("zoet_display", &val);
+            store("otium_display", &val);
+            if val == "tv" {
+                if let Some(root) = document().document_element() {
+                    let _ = root.request_fullscreen();
+                }
+            }
+            apply_display();
         }
-        apply_display();
     });
     on("controlsHelpBtn", "click", |_| open_controls_guide());
-    if document().get_element_by_id("backupFileInput").is_some() {
-        on("backupFileInput", "change", |_| {
-            let Some(input) = document()
-                .get_element_by_id("backupFileInput")
-                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
-            else {
-                return;
-            };
-            let Some(files) = input.files() else {
-                return;
-            };
-            let Some(file) = files.item(0) else {
-                return;
-            };
-            let Ok(reader) = web_sys::FileReader::new() else {
-                return;
-            };
-            let r = reader.clone();
-            let onload = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-                if let Ok(result) = r.result() {
-                    if let Some(text) = result.as_string() {
-                        if let Ok(data) = serde_json::from_str::<Value>(&text) {
-                            if let Some(hist) = data["history"].as_array() {
-                                store("krmzi_hist", &serde_json::to_string(hist).unwrap_or_default());
-                                STATE.with(|s| s.borrow_mut().history = hist.clone());
-                            }
-                            if let Some(favs) = data["favorites"].as_array() {
-                                store("krmzi_favs", &serde_json::to_string(favs).unwrap_or_default());
-                                STATE.with(|s| s.borrow_mut().favorites = favs.clone());
-                            }
-                            render_library();
-                            close_sheet();
-                            notify("تمت استعادة السجل والمفضلة بنجاح من الملف");
-                            return;
-                        }
+    on("backupFileInput", "change", |_| {
+        let Some(input) =
+            try_el("backupFileInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|f| f.item(0)) else {
+            return;
+        };
+        let Ok(reader) = web_sys::FileReader::new() else {
+            return;
+        };
+        let r = reader.clone();
+        let onload = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+            if let Some(text) = r.result().ok().and_then(|v| v.as_string()) {
+                if let Ok(data) = serde_json::from_str::<Value>(&text) {
+                    if let Some(hist) = data["history"].as_array() {
+                        store("krmzi_hist", &serde_json::to_string(hist).unwrap_or_default());
+                        STATE.with(|s| s.borrow_mut().history = hist.clone());
                     }
+                    if let Some(favs) = data["favorites"].as_array() {
+                        store("krmzi_favs", &serde_json::to_string(favs).unwrap_or_default());
+                        STATE.with(|s| s.borrow_mut().favorites = favs.clone());
+                    }
+                    render_library();
+                    render_continue_strip();
+                    close_sheet();
+                    notify("تمت استعادة السجل والمفضلة بنجاح من الملف");
+                    return;
                 }
-                notify("الملف المحدد ليس نسخة احتياطية صالحة لـ ZOET");
-            });
-            reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-            onload.forget();
-            let _ = reader.read_as_text(&file);
-            input.set_value("");
+            }
+            notify("الملف المحدد ليس نسخة احتياطية صالحة لـ ZOET");
         });
-    }
-    if document().get_element_by_id("webServerSettingsRow").is_some() {
+        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+        onload.forget();
+        let _ = reader.read_as_text(&file);
+        input.set_value("");
+    });
+
+    if try_el("webServerSettingsRow").is_some() {
         if !native_bool("isNative") {
             show("webServerSettingsRow", true);
         }
         if let Some(saved) = storage("zoet_server_url").or_else(|| storage("otium_server_url")) {
-            if let Some(input) = document()
-                .get_element_by_id("serverUrlInput")
-                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+            if let Some(input) =
+                try_el("serverUrlInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
             {
                 input.set_value(&saved);
             }
         }
         on("saveServerBtn", "click", |_| {
-            if let Some(input) = document()
-                .get_element_by_id("serverUrlInput")
-                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+            if let Some(input) =
+                try_el("serverUrlInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
             {
                 let val = input.value().trim().trim_end_matches('/').to_string();
                 store("zoet_server_url", &val);
@@ -3196,9 +2584,8 @@ pub fn init() {
             }
         });
         on("testServerBtn", "click", |_| {
-            if let Some(input) = document()
-                .get_element_by_id("serverUrlInput")
-                .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+            if let Some(input) =
+                try_el("serverUrlInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
             {
                 let val = input.value().trim().trim_end_matches('/').to_string();
                 if val.is_empty() {
@@ -3211,7 +2598,10 @@ pub fn init() {
                     match api::request_json(&test_url, None).await {
                         Ok(data) => {
                             let eng = data["engine"].as_str().unwrap_or("ok");
-                            text("serverStatusMsg", &format!("الاتصال ناجح! محرك الخادم: {eng}"));
+                            text(
+                                "serverStatusMsg",
+                                &format!("الاتصال ناجح! محرك الخادم: {eng}"),
+                            );
                         }
                         Err(err) => {
                             text("serverStatusMsg", &format!("تعذر الاتصال بالخادم: {err}"));
@@ -3221,6 +2611,7 @@ pub fn init() {
             }
         });
     }
+
     listen(document().as_ref(), "click", click);
     listen(document().as_ref(), "input", |event| {
         if event
@@ -3235,7 +2626,7 @@ pub fn init() {
         keyboard(event.unchecked_into())
     });
     listen(window().as_ref(), "resize", |_| apply_display());
-    // Native Android back dispatch and media controls use Rust exports.
+
     for (name, kind) in [
         ("krmziClosePlayer", 0),
         ("krmziCloseSheet", 1),
@@ -3244,7 +2635,7 @@ pub fn init() {
         ("zoetCloseSheet", 1),
         ("zoetCloseSearch", 2),
     ] {
-        let closure = wasm_bindgen::closure::Closure::wrap(Box::new(move || match kind {
+        let closure = Closure::wrap(Box::new(move || match kind {
             0 => player::close(),
             1 => close_sheet(),
             _ => search_close(),
@@ -3260,17 +2651,17 @@ pub fn init() {
         ("zoetIsSheetOpen", 1),
         ("zoetIsSearchOpen", 2),
     ] {
-        let closure = wasm_bindgen::closure::Closure::wrap(Box::new(move || match kind {
+        let closure = Closure::wrap(Box::new(move || match kind {
             0 => player::is_open(),
-            1 => !el("sheetBackdrop").class_list().contains("hidden"),
-            _ => !el("searchOverlay").class_list().contains("hidden"),
+            1 => is_sheet_open(),
+            _ => is_search_open(),
         }) as Box<dyn FnMut() -> bool>);
         let _ = Reflect::set(window().as_ref(), &name.into(), closure.as_ref());
         closure.forget();
     }
     for name in ["krmziHandleBack", "zoetHandleBack"] {
-        let closure = wasm_bindgen::closure::Closure::wrap(Box::new(move || {
-            if !el("sheetBackdrop").class_list().contains("hidden") {
+        let closure = Closure::wrap(Box::new(move || {
+            if is_sheet_open() {
                 close_sheet();
                 return true;
             }
@@ -3282,12 +2673,11 @@ pub fn init() {
                 player::close();
                 return true;
             }
-            if !el("searchOverlay").class_list().contains("hidden") {
+            if is_search_open() {
                 search_close();
                 return true;
             }
-            let current_view = STATE.with(|s| s.borrow().view.clone());
-            if current_view != "series" {
+            if current_view() != "series" {
                 set_view("series");
                 return true;
             }
@@ -3297,7 +2687,7 @@ pub fn init() {
         closure.forget();
     }
     for name in ["krmziTogglePlayer", "zoetTogglePlayer"] {
-        let closure = wasm_bindgen::closure::Closure::wrap(Box::new(move || {
+        let closure = Closure::wrap(Box::new(move || {
             if player::is_open() {
                 player::toggle();
             }
@@ -3306,7 +2696,7 @@ pub fn init() {
         closure.forget();
     }
     for name in ["krmziSeekPlayer", "zoetSeekPlayer"] {
-        let closure = wasm_bindgen::closure::Closure::wrap(Box::new(move |secs: f64| {
+        let closure = Closure::wrap(Box::new(move |secs: f64| {
             if player::is_open() {
                 player::seek(secs);
             }

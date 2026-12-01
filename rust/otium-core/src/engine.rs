@@ -1,0 +1,584 @@
+//! Shared Cinemana engine: singleflight caching, SSRF-safe fetching, and media streaming proxy.
+
+use crate::{
+    providers::cinemana,
+    security::{
+        cinemana_host, cinemana_url, is_public_ip, media_host, rewrite_playlist, safe_media,
+        safe_subtitle, subtitle_host, valid_cinemana_path, Result,
+    },
+};
+use reqwest::{Client, Response};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::{Cursor, Read},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex as AsyncMutex;
+use url::Url;
+
+const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const MAX_TEXT: usize = 8 * 1024 * 1024;
+const MAX_CACHE: usize = 240;
+
+type Flight = Arc<AsyncMutex<Option<Result<Value>>>>;
+
+pub fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .expect("Rust runtime")
+    })
+}
+
+pub fn engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(Engine::new)
+}
+
+#[derive(Clone)]
+pub(crate) struct Entry {
+    pub(crate) data: Value,
+    pub(crate) expires: Instant,
+    pub(crate) created: Instant,
+}
+
+pub struct Engine {
+    client: Client,
+    pub(crate) cache: Mutex<HashMap<String, Entry>>,
+    pub(crate) flights: Mutex<HashMap<String, Flight>>,
+    started: Instant,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        let client = Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(Duration::from_secs(8))
+            .pool_max_idle_per_host(12)
+            .tcp_nodelay(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("HTTP client");
+        Self {
+            client,
+            cache: Mutex::new(HashMap::new()),
+            flights: Mutex::new(HashMap::new()),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn trim_memory(&self, clear: bool) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if clear {
+            cache.clear();
+            return;
+        }
+        cache.retain(|_, e| e.expires > Instant::now());
+        if cache.len() > 80 {
+            let mut order: Vec<_> = cache.iter().map(|(k, e)| (k.clone(), e.created)).collect();
+            order.sort_by_key(|(_, t)| *t);
+            for (key, _) in order.into_iter().take(cache.len() - 60) {
+                cache.remove(&key);
+            }
+        }
+    }
+
+    pub(crate) async fn cached<F, Fut>(
+        &self,
+        key: String,
+        ttl: u64,
+        fresh: bool,
+        producer: F,
+    ) -> Result<Value>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        if fresh {
+            self.cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+        }
+        if let Some(entry) = self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .filter(|e| e.expires > Instant::now())
+        {
+            return Ok(entry.data.clone());
+        }
+        let flight = self
+            .flights
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(None)))
+            .clone();
+        let mut guard = flight.lock().await;
+        if let Some(result) = guard.as_ref() {
+            return result.clone();
+        }
+        let ready = self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .filter(|e| e.expires > Instant::now())
+            .map(|entry| entry.data.clone());
+        let result = if let Some(data) = ready {
+            Ok(data)
+        } else {
+            producer().await
+        };
+        if let Some(data) = result.as_ref().ok().filter(|data| cacheable(data)) {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.retain(|_, entry| entry.expires > Instant::now());
+            if cache.len() >= MAX_CACHE {
+                if let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, e)| e.created)
+                    .map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(
+                key.clone(),
+                Entry {
+                    data: data.clone(),
+                    created: Instant::now(),
+                    expires: Instant::now() + Duration::from_secs(ttl),
+                },
+            );
+        }
+        *guard = Some(result.clone());
+        let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
+        if flights
+            .get(&key)
+            .map(|existing| Arc::ptr_eq(existing, &flight))
+            .unwrap_or(false)
+        {
+            flights.remove(&key);
+        }
+        result
+    }
+
+    async fn verify_public_dns(&self, url: &Url) -> Result<()> {
+        let host = url.host_str().ok_or("Missing host")?;
+        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+            if !is_public_ip(ip) {
+                return Err("Disallowed private IP address".into());
+            }
+            return Ok(());
+        }
+        let port = url.port_or_known_default().unwrap_or(443);
+        let addrs = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|_| "Provider DNS resolution failed".to_owned())?;
+        let mut any = false;
+        for addr in addrs {
+            any = true;
+            if !is_public_ip(addr.ip()) {
+                return Err("Resolved IP belongs to disallowed network".into());
+            }
+        }
+        if !any {
+            return Err("Provider host has no addresses".into());
+        }
+        Ok(())
+    }
+
+    async fn fetch(
+        &self,
+        mut url: Url,
+        timeout: u64,
+        allowed: fn(&Url) -> bool,
+        range: Option<&str>,
+    ) -> Result<Response> {
+        for attempt in 0..=5 {
+            if !allowed(&url) {
+                return Err("Unsupported upstream URL".into());
+            }
+            self.verify_public_dns(&url).await?;
+            let mut request = self
+                .client
+                .get(url.clone())
+                .header("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
+                .header("Origin", "https://cinemana.shabakaty.com")
+                .header("Referer", "https://cinemana.shabakaty.com/");
+            if let Some(value) = range {
+                request = request.header("Range", value);
+            }
+            let response = tokio::time::timeout(Duration::from_secs(timeout), request.send())
+                .await
+                .map_err(|_| "Provider timeout".to_owned())?
+                .map_err(|_| "Provider unavailable".to_owned())?;
+            if let Some(remote) = response.remote_addr() {
+                if !is_public_ip(remote.ip()) {
+                    return Err("Upstream connected to disallowed address".into());
+                }
+            }
+            if response.status().is_redirection() {
+                if attempt == 5 {
+                    return Err("Too many redirects".into());
+                }
+                url = url
+                    .join(
+                        response
+                            .headers()
+                            .get("Location")
+                            .and_then(|v| v.to_str().ok())
+                            .ok_or("Invalid redirect")?,
+                    )
+                    .map_err(|_| "Invalid redirect")?;
+                continue;
+            }
+            if !response.status().is_success() {
+                return Err(format!("Provider HTTP {}", response.status().as_u16()));
+            }
+            return Ok(response);
+        }
+        Err("Provider unavailable".into())
+    }
+
+    async fn json_get(&self, path: &str, timeout: u64) -> Result<Value> {
+        let url = cinemana_url(path).ok_or("Invalid provider route")?;
+        let text = tokio::time::timeout(Duration::from_secs(timeout), async {
+            let response = self.fetch(url, timeout, cinemana_host, None).await?;
+            let bytes = limited_body(response, MAX_TEXT).await?;
+            String::from_utf8(bytes).map_err(|_| "Invalid provider encoding".to_owned())
+        })
+        .await
+        .map_err(|_| "Provider timeout".to_owned())??;
+        serde_json::from_str(&text).map_err(|_| "Invalid provider response".into())
+    }
+
+    pub async fn request(&self, full_url: &str) -> ApiResponse {
+        let url = match Url::parse(full_url)
+            .or_else(|_| Url::parse(&format!("https://appassets.androidplatform.net{full_url}")))
+        {
+            Ok(v) => v,
+            Err(_) => return ApiResponse::error(400, "Invalid request"),
+        };
+        let params: HashMap<String, String> = url.query_pairs().into_owned().collect();
+        let get = |key: &str| params.get(key).map(String::as_str).unwrap_or("");
+        let page = get("page").parse::<u32>().unwrap_or(1).clamp(1, 9999);
+        let provider_page = page - 1;
+        let path = url.path();
+        if path == "/api/health" {
+            return ApiResponse::ok(json!({
+                "ok": true,
+                "engine": "rust",
+                "provider": "cinemana",
+                "version": env!("CARGO_PKG_VERSION"),
+                "uptimeSeconds": self.started.elapsed().as_secs(),
+                "cacheEntries": self.cache.lock().unwrap_or_else(|e| e.into_inner()).len()
+            }));
+        }
+
+        let (ttl, key) = match path {
+            "/api/home" => (120, format!("home:{page}")),
+            "/api/series" => (300, format!("series:{page}")),
+            "/api/episodes" => (120, format!("movies:{page}")),
+            "/api/search" => (300, format!("search:{page}:{}", get("q").trim())),
+            "/api/series/detail" => (600, format!("series:{}", get("url"))),
+            "/api/episode/detail" => (45, format!("episode:{}", get("url"))),
+            "/api/cinemana" => {
+                let cpath = get("path");
+                if !valid_cinemana_path(cpath) {
+                    return ApiResponse::error(400, "Invalid provider request");
+                }
+                if cpath.starts_with("transcoddedFiles/") {
+                    (45, format!("raw:{cpath}"))
+                } else if cpath.starts_with("allVideoInfo/") || cpath.starts_with("videoSeason/") {
+                    (300, format!("raw:{cpath}"))
+                } else {
+                    (120, format!("raw:{cpath}"))
+                }
+            }
+            _ => return ApiResponse::error(404, "Unknown endpoint"),
+        };
+
+        if path.ends_with("/detail") && cinemana::parse_id(get("url")).is_none() {
+            return ApiResponse::error(400, "Invalid provider URL");
+        }
+
+        let producer = || async {
+            match path {
+                "/api/home" => {
+                    let s_path =
+                        format!("latestSeries/level/0/itemsPerPage/24/page/{provider_page}/");
+                    let m_path =
+                        format!("latestMovies/level/0/itemsPerPage/24/page/{provider_page}/");
+                    let (series, movies) =
+                        tokio::join!(self.json_get(&s_path, 10), self.json_get(&m_path, 10));
+                    match (series, movies) {
+                        (Err(_), Err(e)) => Err(e),
+                        (series, movies) => Ok(json!({
+                            "series": series
+                                .map(|v| cinemana::paginated(cinemana::rows(&v).iter().map(cinemana::card).collect(), page, "series", 24))
+                                .unwrap_or_else(|e| json!({"page": page, "series": [], "hasNext": false, "error": e})),
+                            "episodes": movies
+                                .map(|v| cinemana::paginated(cinemana::rows(&v).iter().map(cinemana::card).collect(), page, "episodes", 24))
+                                .unwrap_or_else(|e| json!({"page": page, "episodes": [], "hasNext": false, "error": e})),
+                            "isSuccess": true
+                        })),
+                    }
+                }
+                "/api/series" | "/api/episodes" => {
+                    let is_movie = path == "/api/episodes";
+                    let c_path = format!(
+                        "{}/level/0/itemsPerPage/24/page/{provider_page}/",
+                        if is_movie { "latestMovies" } else { "latestSeries" }
+                    );
+                    let data = self.json_get(&c_path, 10).await?;
+                    let cards: Vec<Value> = cinemana::rows(&data).iter().map(cinemana::card).collect();
+                    Ok(cinemana::paginated(
+                        cards,
+                        page,
+                        if is_movie { "episodes" } else { "series" },
+                        24,
+                    ))
+                }
+                "/api/search" => {
+                    let query = get("q").trim().chars().take(120).collect::<String>();
+                    if query.is_empty() {
+                        return Ok(json!({
+                            "query": "",
+                            "page": page,
+                            "results": [],
+                            "hasNext": false,
+                            "nextPage": null,
+                            "isSuccess": true
+                        }));
+                    }
+                    let c_path = format!(
+                        "video/V/2/itemsPerPage/20/video_title_search/{}/itemsPerPage/12/pageNumber/{provider_page}/level/0",
+                        cinemana::search_keyword(&query)
+                    );
+                    let data = self.json_get(&c_path, 10).await?;
+                    let items: Vec<Value> = cinemana::rows(&data).iter().map(cinemana::card).collect();
+                    let mut result = cinemana::paginated(items, page, "results", 12);
+                    result["query"] = json!(query);
+                    Ok(result)
+                }
+                "/api/series/detail" => {
+                    let id = cinemana::parse_id(get("url")).ok_or("Invalid Cinemana ID")?;
+                    let info_path = format!("allVideoInfo/id/{id}");
+                    let season_path = format!("videoSeason/id/{id}");
+                    let (info, season_data) = tokio::try_join!(
+                        self.json_get(&info_path, 10),
+                        self.json_get(&season_path, 10),
+                    )?;
+                    Ok(cinemana::normalize_series_detail(&info, &season_data))
+                }
+                "/api/episode/detail" => {
+                    let id = cinemana::parse_id(get("url")).ok_or("Invalid Cinemana ID")?;
+                    let info_path = format!("allVideoInfo/id/{id}");
+                    let files_path = format!("transcoddedFiles/id/{id}");
+                    let (info, files_data) = tokio::try_join!(
+                        self.json_get(&info_path, 10),
+                        self.json_get(&files_path, 10),
+                    )?;
+                    cinemana::normalize_episode_detail(&info, &files_data)
+                }
+                "/api/cinemana" => {
+                    self.json_get(get("path"), 10)
+                        .await
+                        .map_err(|_| "cinemana_unavailable".to_owned())
+                }
+                _ => Err("Unknown endpoint".into()),
+            }
+        };
+
+        let result = self
+            .cached(key, ttl, get("fresh") == "1", producer)
+            .await;
+        match result {
+            Ok(value) => ApiResponse::ok(value),
+            Err(error) => {
+                ApiResponse::error(if path == "/api/cinemana" { 503 } else { 502 }, &error)
+            }
+        }
+    }
+
+    pub async fn open(&self, full_url: &str, range: Option<&str>) -> Result<OpenResponse> {
+        let request = Url::parse(full_url)
+            .or_else(|_| Url::parse(&format!("https://appassets.androidplatform.net{full_url}")))
+            .map_err(|_| "Invalid request")?;
+        let query: HashMap<String, String> = request.query_pairs().into_owned().collect();
+        let target = query.get("url").ok_or("Missing media URL")?;
+        if request.path() == "/api/cinemana/subtitle" {
+            let url = safe_subtitle(target).ok_or("Invalid subtitle URL")?;
+            let response = self.fetch(url, 8, subtitle_host, None).await?;
+            let bytes = tokio::time::timeout(
+                Duration::from_secs(8),
+                limited_body(response, 2 * 1024 * 1024),
+            )
+            .await
+            .map_err(|_| "Subtitle timeout")??;
+            return Ok(OpenResponse::bytes(200, "text/vtt", bytes));
+        }
+        if request.path() != "/api/media" {
+            return Err("Unsupported stream request".into());
+        }
+        let url = safe_media(target).ok_or("Invalid media URL")?;
+        let response = self.fetch(url, 12, media_host, range).await?;
+        let status = response.status().as_u16();
+        let mime = response
+            .headers()
+            .get("Content-Type")
+            .and_then(|s| s.to_str().ok())
+            .unwrap_or("video/mp2t")
+            .split(';')
+            .next()
+            .unwrap_or("video/mp2t")
+            .to_owned();
+        let mut headers = BTreeMap::from([("Cache-Control".into(), "no-store".into())]);
+        for name in ["Content-Range", "Accept-Ranges"] {
+            if let Some(value) = response.headers().get(name).and_then(|v| v.to_str().ok()) {
+                headers.insert(name.into(), value.into());
+            }
+        }
+        if mime.to_lowercase().contains("mpegurl") || response.url().path().ends_with(".m3u8") {
+            let base = response.url().clone();
+            let text = String::from_utf8(
+                tokio::time::timeout(Duration::from_secs(12), limited_body(response, MAX_TEXT))
+                    .await
+                    .map_err(|_| "Playlist timeout")??,
+            )
+            .map_err(|_| "Invalid playlist")?;
+            return Ok(OpenResponse::bytes(
+                200,
+                "application/vnd.apple.mpegurl",
+                rewrite_playlist(&text, &base)?.into_bytes(),
+            ));
+        }
+        Ok(OpenResponse {
+            status,
+            mime,
+            headers,
+            body: StreamBody::Network {
+                response,
+                pending: Vec::new(),
+                offset: 0,
+            },
+        })
+    }
+}
+
+fn cacheable(value: &Value) -> bool {
+    value.get("error").is_none()
+        && value.get("isSuccess") != Some(&Value::Bool(false))
+        && ["episodes", "series"].iter().all(|key| {
+            value
+                .get(key)
+                .map(|child| !child.is_object() || child.get("error").is_none())
+                .unwrap_or(true)
+        })
+}
+
+pub struct ApiResponse {
+    pub status: u16,
+    pub value: Value,
+}
+
+impl ApiResponse {
+    fn ok(value: Value) -> Self {
+        Self { status: 200, value }
+    }
+    fn error(status: u16, message: &str) -> Self {
+        Self {
+            status,
+            value: json!({ "error": message, "isSuccess": false }),
+        }
+    }
+}
+
+pub struct OpenResponse {
+    pub status: u16,
+    pub mime: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: StreamBody,
+}
+
+impl OpenResponse {
+    fn bytes(status: u16, mime: &str, bytes: Vec<u8>) -> Self {
+        Self {
+            status,
+            mime: mime.into(),
+            headers: BTreeMap::from([("Cache-Control".into(), "no-store".into())]),
+            body: StreamBody::Bytes(Cursor::new(bytes)),
+        }
+    }
+}
+
+pub enum StreamBody {
+    Bytes(Cursor<Vec<u8>>),
+    Network {
+        response: Response,
+        pending: Vec<u8>,
+        offset: usize,
+    },
+}
+
+impl StreamBody {
+    pub async fn read(&mut self, size: usize) -> Result<Vec<u8>> {
+        let size = size.clamp(1, 262_144);
+        match self {
+            StreamBody::Bytes(cursor) => {
+                let mut bytes = vec![0; size];
+                let n = cursor.read(&mut bytes).map_err(|_| "Read failed")?;
+                bytes.truncate(n);
+                Ok(bytes)
+            }
+            StreamBody::Network {
+                response,
+                pending,
+                offset,
+            } => {
+                if *offset >= pending.len() {
+                    match tokio::time::timeout(Duration::from_secs(20), response.chunk())
+                        .await
+                        .map_err(|_| "Media read timeout")?
+                        .map_err(|_| "Media read failed")?
+                    {
+                        Some(chunk) => {
+                            *pending = chunk.to_vec();
+                            *offset = 0;
+                        }
+                        None => return Ok(Vec::new()),
+                    }
+                }
+                let end = (*offset + size).min(pending.len());
+                let bytes = pending[*offset..end].to_vec();
+                *offset = end;
+                Ok(bytes)
+            }
+        }
+    }
+}
+
+async fn limited_body(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    let mut result = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "Provider read failed")? {
+        if result.len() + chunk.len() > limit {
+            return Err("Provider response too large".into());
+        }
+        result.extend_from_slice(&chunk);
+    }
+    Ok(result)
+}

@@ -20,7 +20,7 @@ object RustApi {
         val handle = metadata.optLong("handle", 0)
         val status = metadata.optInt("status", 502)
         val mime = metadata.optString("mime", "application/octet-stream")
-        val headers = mutableMapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store")
+        val headers = mutableMapOf("Access-Control-Allow-Origin" to "https://appassets.androidplatform.net", "Cache-Control" to "no-store")
         metadata.optJSONObject("headers")?.let { json -> json.keys().forEach { headers[it] = json.optString(it) } }
         val body = if (handle > 0) RustInputStream(handle) else
             metadata.optString("error", "upstream_unavailable").byteInputStream(Charsets.UTF_8)
