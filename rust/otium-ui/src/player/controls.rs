@@ -247,6 +247,18 @@ fn load_subtitle_file(file: web_sys::File) {
                 }
                 let offset = STATE.with(|c| c.borrow().sub_offset);
                 if offset.abs() > 0.001 {
+                    let v_clone = v.clone();
+                    let on_load = wasm_bindgen::closure::Closure::<dyn FnMut(Event)>::new(move |_: Event| {
+                        let current_offset = STATE.with(|c| c.borrow().sub_offset);
+                        if current_offset.abs() > 0.001 {
+                            subtitles::shift_all_caption_tracks(&v_clone, current_offset);
+                        }
+                    });
+                    let _ = node.add_event_listener_with_callback(
+                        "load",
+                        on_load.as_ref().unchecked_ref(),
+                    );
+                    on_load.forget();
                     subtitles::shift_all_caption_tracks(&v, offset);
                 }
                 show("toggleSubtitlesBtn", true);
@@ -395,6 +407,7 @@ fn keyboard(event: Event) {
         "[" | "]" => {
             let rate = (v.playback_rate() + if key == "]" { 0.25 } else { -0.25 }).clamp(0.5, 2.);
             v.set_playback_rate(rate);
+            STATE.with(|c| c.borrow_mut().settings.rate = rate);
             pill(&format!("{rate}×"));
         }
         "?" | "/" => controls_help(),
@@ -487,13 +500,16 @@ pub fn remote_arrow(key: &str) {
                 focus("centerPlay");
                 return;
             }
-            let bottom_btns = [
+            let bottom_btns: Vec<&str> = [
                 "openServersSheetBtn",
                 "openQualitySheetBtn",
                 "openEpisodesSheetBtn",
                 "playerEditionBtn",
                 "toggleSubtitlesBtn",
-            ];
+            ]
+            .into_iter()
+            .filter(|id| try_el(id).is_some_and(|e| !e.class_list().contains("hidden")))
+            .collect();
             if let Some(pos) = bottom_btns.iter().position(|&id| id == curr_id) {
                 if key == "arrowleft" && pos + 1 < bottom_btns.len() {
                     focus(bottom_btns[pos + 1]);
@@ -696,7 +712,7 @@ fn gestures() {
                         seek(if forward { 10. } else { -10. });
                     }
                 } else {
-                    let timer = Timeout::new(220, || {
+                    let timer = Timeout::new(290, || {
                         show_hud(true);
                     });
                     STATE.with(|c| {
@@ -852,6 +868,9 @@ pub fn bind_controls() {
         }
     });
     on("timelineBar", "keydown", |event| {
+        if is_tv_mode() {
+            return;
+        }
         if let Ok(event) = event.dyn_into::<KeyboardEvent>() {
             if ["ArrowLeft", "ArrowRight"].contains(&event.key().as_str()) {
                 event.prevent_default();

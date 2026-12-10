@@ -48,8 +48,8 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val TAG = "KrmziMainActivity"
         const val APP_URL = "https://appassets.androidplatform.net/assets/public/index.html"
-        const val FALLBACK_VERSION_NAME = "4.0.0"
-        const val FALLBACK_VERSION_CODE = 45L
+        const val FALLBACK_VERSION_NAME = "4.0.1"
+        const val FALLBACK_VERSION_CODE = 46L
         const val EXPECTED_CERT_SHA256 = "2c6d74a5251577fcdfd8a9df651d52fb2641ff4ef1be6686c8266abed0a0cbf3"
         const val MAX_UPDATE_BYTES = 200L * 1024L * 1024L
         val TRUSTED_UPDATE_HOSTS = setOf(
@@ -70,14 +70,26 @@ class MainActivity : AppCompatActivity() {
     private var appChromeClient: WebChromeClient? = null
     private var mediaSession: MediaSession? = null
     private var isNoisyReceiverRegistered = false
+    private var pendingInstallApk: File? = null
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 if (isVideoPlaying && ::webView.isInitialized) {
-                    webView.evaluateJavascript("if (window.zoetTogglePlayer) window.zoetTogglePlayer();", null)
+                    webView.evaluateJavascript("if (window.zoetSetPlaying) window.zoetSetPlaying(false); else if (window.zoetTogglePlayer) window.zoetTogglePlayer();", null)
                 }
             }
         }
+    }
+
+    private fun isTelevisionDevice(): Boolean {
+        val uiMode = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+        val leanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val tvFeature = packageManager.hasSystemFeature("android.hardware.type.television")
+        val fireTv = packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+        val isLeanbackLaunch = intent?.categories?.contains(Intent.CATEGORY_LEANBACK_LAUNCHER) == true
+        val isBoxWithoutTouch = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
+            (resources.configuration.navigation == Configuration.NAVIGATION_DPAD || resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        return uiMode || leanback || tvFeature || fireTv || isLeanbackLaunch || isBoxWithoutTouch
     }
 
     /* ------------------------------------------------------------------ */
@@ -86,16 +98,7 @@ class MainActivity : AppCompatActivity() {
 
     inner class KrmziBridge {
         @JavascriptInterface
-        fun isTelevision(): Boolean {
-            val uiMode = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-            val leanback = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
-            val tvFeature = packageManager.hasSystemFeature("android.hardware.type.television")
-            val fireTv = packageManager.hasSystemFeature("amazon.hardware.fire_tv")
-            val isLeanbackLaunch = intent?.categories?.contains(Intent.CATEGORY_LEANBACK_LAUNCHER) == true
-            val isBoxWithoutTouch = !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN) &&
-                (resources.configuration.navigation == Configuration.NAVIGATION_DPAD || resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-            return uiMode || leanback || tvFeature || fireTv || isLeanbackLaunch || isBoxWithoutTouch
-        }
+        fun isTelevision(): Boolean = isTelevisionDevice()
 
         @JavascriptInterface
         fun setVideoPlaying(playing: Boolean) {
@@ -168,7 +171,7 @@ class MainActivity : AppCompatActivity() {
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     } else {
                         hideSystemBars(false)
-                        if ((resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                        if (isTelevisionDevice()) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Orientation error: ${e.message}")
@@ -509,6 +512,7 @@ class MainActivity : AppCompatActivity() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!packageManager.canRequestPackageInstalls()) {
+                    pendingInstallApk = file
                     Toast.makeText(this, "يرجى السماح بتثبيت التطبيقات لتحديث ZOET", Toast.LENGTH_LONG).show()
                     val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                         data = Uri.parse("package:$packageName")
@@ -518,6 +522,7 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
             }
+            pendingInstallApk = null
             val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
@@ -554,7 +559,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if ((resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION) {
+        if (isTelevisionDevice()) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
         configureWindow()
@@ -634,14 +639,14 @@ class MainActivity : AppCompatActivity() {
                     override fun onPlay() {
                         runOnUiThread {
                             if (::webView.isInitialized) {
-                                webView.evaluateJavascript("if (window.zoetTogglePlayer) window.zoetTogglePlayer(); else if (window.krmziTogglePlayer) window.krmziTogglePlayer();", null)
+                                webView.evaluateJavascript("if (window.zoetSetPlaying) window.zoetSetPlaying(true); else if (window.zoetTogglePlayer) window.zoetTogglePlayer(); else if (window.krmziTogglePlayer) window.krmziTogglePlayer();", null)
                             }
                         }
                     }
                     override fun onPause() {
                         runOnUiThread {
                             if (::webView.isInitialized) {
-                                webView.evaluateJavascript("if (window.zoetTogglePlayer) window.zoetTogglePlayer(); else if (window.krmziTogglePlayer) window.krmziTogglePlayer();", null)
+                                webView.evaluateJavascript("if (window.zoetSetPlaying) window.zoetSetPlaying(false); else if (window.zoetTogglePlayer) window.zoetTogglePlayer(); else if (window.krmziTogglePlayer) window.krmziTogglePlayer();", null)
                             }
                         }
                     }
@@ -824,6 +829,10 @@ class MainActivity : AppCompatActivity() {
                     return WebResourceResponse("application/wasm", null, assets.open("public/wasm/otium_ui_bg.wasm"))
                 }
 
+                if (isLocalApp && path.startsWith("/api/") && request.method.equals("OPTIONS", ignoreCase = true)) {
+                    return corsResponse(204, "No Content", "")
+                }
+
                 if (isLocalApp && path == "/api/cinemana/subtitle") {
                     return RustApi.response(requestUri.toString())
                 }
@@ -832,9 +841,6 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 if (isLocalApp && path.startsWith("/api/")) {
-                    if (request.method.equals("OPTIONS", ignoreCase = true)) {
-                        return corsResponse(204, "No Content", "")
-                    }
                     return try {
                         val json = RustApi.request(requestUri.toString())
                         WebResourceResponse(
@@ -1066,11 +1072,21 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                KeyEvent.KEYCODE_MEDIA_PLAY,
-                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                     if (isVideoPlaying && ::webView.isInitialized) {
                         webView.evaluateJavascript("if (window.zoetTogglePlayer) window.zoetTogglePlayer(); else if (window.krmziTogglePlayer) window.krmziTogglePlayer();", null)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    if (isVideoPlaying && ::webView.isInitialized) {
+                        webView.evaluateJavascript("if (window.zoetSetPlaying) window.zoetSetPlaying(true); else if (window.zoetTogglePlayer) window.zoetTogglePlayer();", null)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (isVideoPlaying && ::webView.isInitialized) {
+                        webView.evaluateJavascript("if (window.zoetSetPlaying) window.zoetSetPlaying(false); else if (window.zoetTogglePlayer) window.zoetTogglePlayer();", null)
                         return true
                     }
                 }
@@ -1122,9 +1138,11 @@ class MainActivity : AppCompatActivity() {
         if (!::webView.isInitialized || isDestroyed) return
         val script = if (isInPictureInPictureMode) {
             "document.getElementById('playerHudTop')?.classList.add('hud-hidden');" +
+                "document.getElementById('hudCenter')?.classList.add('hud-hidden');" +
                 "document.getElementById('playerHudBottom')?.classList.add('hud-hidden');"
         } else {
             "document.getElementById('playerHudTop')?.classList.remove('hud-hidden');" +
+                "document.getElementById('hudCenter')?.classList.remove('hud-hidden');" +
                 "document.getElementById('playerHudBottom')?.classList.remove('hud-hidden');"
         }
         webView.evaluateJavascript(script, null)
@@ -1144,6 +1162,7 @@ class MainActivity : AppCompatActivity() {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
                 controller.hide(WindowInsetsCompat.Type.statusBars())
+                controller.show(WindowInsetsCompat.Type.navigationBars())
             }
         } catch (e: Exception) {
             Log.w(TAG, "Unable to update system bars: ${e.message}")
@@ -1168,6 +1187,13 @@ class MainActivity : AppCompatActivity() {
         if (::webView.isInitialized) {
             webView.onResume()
             webView.resumeTimers()
+        }
+        val pending = pendingInstallApk
+        if (pending != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = null
+            if (pending.exists()) {
+                installApkFile(pending)
+            }
         }
     }
 

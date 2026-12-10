@@ -16,10 +16,17 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent};
 
+thread_local! {
+    static NOTIFY_TIMER: std::cell::RefCell<Option<Timeout>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn notify(message: &str) {
     text("appToast", message);
     show("appToast", true);
-    Timeout::new(3500, || show("appToast", false)).forget();
+    let timer = Timeout::new(3500, || show("appToast", false));
+    NOTIFY_TIMER.with(|cell| {
+        *cell.borrow_mut() = Some(timer);
+    });
 }
 
 pub fn remote_focus_key(key: &str) {
@@ -1325,9 +1332,11 @@ pub fn open_series(url: String) {
 
 fn render_series_detail(series: &Value) {
     let episodes = series["episodes"].as_array().cloned().unwrap_or_default();
-    let is_movie = episodes.is_empty()
-        || s(series, "mediaType") == "movie"
-        || s(series, "type") == "movie";
+    let media_type = s(series, "mediaType");
+    let kind = s(series, "type");
+    let is_movie = media_type == "movie"
+        || kind == "movie"
+        || (episodes.is_empty() && media_type != "series" && kind != "series");
     let mut seasons = episodes
         .iter()
         .map(|ep| {
@@ -1487,7 +1496,7 @@ fn render_series_detail(series: &Value) {
             .iter()
             .find(|h| {
                 let hu = self::s(h, "url");
-                (!series_url.is_empty() && self::s(h, "seriesUrl") == series_url)
+                (!series_url.is_empty() && (hu == series_url || self::s(h, "seriesUrl") == series_url))
                     || episodes.iter().any(|ep| self::s(ep, "url") == hu)
             })
             .cloned()
@@ -1529,6 +1538,9 @@ fn render_series_detail(series: &Value) {
             esc(&movie_url),
             icons::PLAY
         )
+    } else if episodes.is_empty() {
+        "<div class=\"series-episode-heading\"><h5>الحلقات</h5><span>0</span></div>\
+         <p class=\"empty-note\">لا تتوفر حلقات لهذا المسلسل حالياً.</p>".to_string()
     } else {
         format!(
             "<div class=\"series-episode-heading\"><h5>الحلقات</h5><span>{}</span></div>\
@@ -2336,7 +2348,9 @@ fn register_scroll_and_dock() {
 }
 
 pub fn init() {
-    if window().location().hostname().unwrap_or_default() != "appassets.androidplatform.net" {
+    if native_call("isNative", &[]).as_bool() != Some(true)
+        && window().location().hostname().unwrap_or_default() != "appassets.androidplatform.net"
+    {
         spawn_local(async move {
             let _ = wasm_bindgen_futures::JsFuture::from(
                 window().navigator().service_worker().register("sw.js"),
@@ -2569,6 +2583,11 @@ pub fn init() {
                 try_el("serverUrlInput").and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
             {
                 let val = input.value().trim().trim_end_matches('/').to_string();
+                if !val.is_empty() && !val.starts_with("http://") && !val.starts_with("https://") {
+                    text("serverStatusMsg", "يجب أن يبدأ الرابط بـ https:// أو http://");
+                    notify("رابط الخادم غير صالح");
+                    return;
+                }
                 store("zoet_server_url", &val);
                 store("otium_server_url", &val);
                 text(
@@ -2695,6 +2714,13 @@ pub fn init() {
         let _ = Reflect::set(window().as_ref(), &name.into(), closure.as_ref());
         closure.forget();
     }
+    let set_playing_cb = Closure::wrap(Box::new(move |playing: bool| {
+        if player::is_open() {
+            player::set_playing(playing);
+        }
+    }) as Box<dyn FnMut(bool)>);
+    let _ = Reflect::set(window().as_ref(), &"zoetSetPlaying".into(), set_playing_cb.as_ref());
+    set_playing_cb.forget();
     for name in ["krmziSeekPlayer", "zoetSeekPlayer"] {
         let closure = Closure::wrap(Box::new(move |secs: f64| {
             if player::is_open() {

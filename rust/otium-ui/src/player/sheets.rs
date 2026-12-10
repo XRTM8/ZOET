@@ -635,6 +635,7 @@ fn switch_provider(url: String) {
             candidate["artwork"] = Value::String(art(&episode));
         }
         let candidate_clone = candidate.clone();
+        let series_for_counterpart = series.clone();
         let new_session = STATE.with(|c| {
             let mut p = c.borrow_mut();
             p.session += 1;
@@ -653,7 +654,39 @@ fn switch_provider(url: String) {
         attach_subtitles(&candidate_clone);
         backdrop(&art(&candidate_clone));
         play_direct(None, settings, false);
-        load_drawer(s(&candidate_clone, "seriesUrl"), new_session);
+        let target_edition = if catalogue::edition(&candidate_clone) == "dubbed" {
+            "original"
+        } else {
+            "dubbed"
+        };
+        let prev_offer_url = STATE.with(|c| {
+            let p = c.borrow();
+            p.series["offers"]
+                .as_array()
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|o| catalogue::edition(o) == target_edition)
+                        .map(|o| {
+                            let su = s(o, "seriesUrl");
+                            if su.is_empty() { s(o, "url") } else { su }
+                        })
+                })
+                .filter(|u| !u.is_empty())
+        });
+        if let Some(offer_url) = prev_offer_url {
+            if let Some(btn) = try_el("playerEditionBtn") {
+                let _ = btn.set_attribute("data-url", &offer_url);
+                let _ = btn.class_list().add_1("ready");
+            }
+        } else {
+            if !s(&candidate_clone, "seriesUrl").is_empty() {
+                proactive_resolve_player_counterpart(
+                    series_for_counterpart,
+                    target_edition,
+                    new_session,
+                );
+            }
+        }
     });
 }
 
@@ -967,7 +1000,10 @@ pub fn action(row: Element) {
                 open_tools_sheet();
             }
         }
-        "sub-toggle" => toggle_subtitles(),
+        "sub-toggle" => {
+            toggle_subtitles();
+            open_tools_sheet();
+        }
         "sub-delay" => {
             if let Ok(delta) = row.get_attribute("data-delta").unwrap_or_default().parse::<f64>() {
                 controls::adjust_sub_delay(delta);

@@ -8,9 +8,16 @@ use wasm_bindgen_futures::spawn_local;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn parse_version(v: &str) -> Vec<u32> {
-    v.trim_start_matches('v')
+    v.trim()
+        .trim_start_matches('v')
         .split('.')
-        .map(|n| n.parse::<u32>().unwrap_or(0))
+        .map(|n| {
+            n.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse::<u32>()
+                .unwrap_or(0)
+        })
         .collect()
 }
 
@@ -47,6 +54,7 @@ pub fn check_updates(manual: bool) {
         .await;
         match result {
             Ok(data) => {
+                store("zoet_update_checked", &js_sys::Date::now().to_string());
                 let version = s(&data, "tag_name");
                 let remote = parse_version(&version);
                 let local = parse_version(APP_VERSION);
@@ -58,10 +66,12 @@ pub fn check_updates(manual: bool) {
                     let asset = data["assets"]
                         .as_array()
                         .and_then(|rows| rows.iter().find(|v| s(v, "name").ends_with(".apk")));
+                    let mut shown = false;
                     if let Some(asset) = asset {
                         let url = s(asset, "browser_download_url");
                         let sha = s(asset, "digest");
                         if url.starts_with("https://") {
+                            shown = true;
                             app::open_sheet(
                                 "تحديث التطبيق",
                                 &format!(
@@ -78,6 +88,9 @@ pub fn check_updates(manual: bool) {
                                 ),
                             );
                         }
+                    }
+                    if !shown && manual {
+                        app::notify("يتوفر إصدار جديد ولكن ملف التحديث غير متاح بعد");
                     }
                 }
             }
@@ -105,7 +118,6 @@ pub fn check_updates_auto() {
     if now - last < 3_600_000.0 {
         return;
     }
-    store("zoet_update_checked", &now.to_string());
     check_updates(false);
 }
 

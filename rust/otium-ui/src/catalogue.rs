@@ -215,14 +215,24 @@ pub fn season_from_text(text: &str) -> Option<String> {
         }
     }
     for marker in ["الموسم", "موسم", "الجزء", "جزء", "season", "s"] {
-        if let Some(pos) = lower.find(marker) {
-            let rest = lower[pos + marker.len()..].trim_start();
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if !digits.is_empty() {
-                if let Ok(n) = digits.parse::<u32>() {
-                    return Some(n.to_string());
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(marker) {
+            let pos = search_from + rel;
+            let at_boundary = pos == 0
+                || lower[..pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| !c.is_alphanumeric());
+            if at_boundary {
+                let rest = lower[pos + marker.len()..].trim_start();
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() {
+                    if let Ok(n) = digits.parse::<u32>() {
+                        return Some(n.to_string());
+                    }
                 }
             }
+            search_from = pos + marker.len();
         }
     }
     None

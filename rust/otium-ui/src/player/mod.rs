@@ -426,6 +426,8 @@ pub fn title_ui(episode: &Value) {
         if let Some(btn) = try_el("playerEditionBtn") {
             let _ = btn.set_attribute("data-edition", "original");
             let _ = btn.set_attribute("title", "التبديل إلى النسخة المترجمة");
+            let _ = btn.remove_attribute("data-url");
+            let _ = btn.class_list().remove_1("ready");
         }
     } else {
         html("playerEditionIcon", icons::DUBBED);
@@ -433,6 +435,8 @@ pub fn title_ui(episode: &Value) {
         if let Some(btn) = try_el("playerEditionBtn") {
             let _ = btn.set_attribute("data-edition", "dubbed");
             let _ = btn.set_attribute("title", "التبديل إلى النسخة المدبلجة");
+            let _ = btn.remove_attribute("data-url");
+            let _ = btn.class_list().remove_1("ready");
         }
     }
 }
@@ -453,10 +457,10 @@ pub fn attach_subtitles(episode: &Value) {
             let _ = node.set_attribute("kind", "subtitles");
             let _ = node.set_attribute("label", &s(&track, "label"));
             let _ = node.set_attribute("srclang", &s(&track, "lang"));
-            let url = format!(
+            let url = api::resolve_api_url(&format!(
                 "/api/cinemana/subtitle?url={}",
                 js_sys::encode_uri_component(&s(&track, "url"))
-            );
+            ));
             let _ = node.set_attribute("src", &url);
             if s(&track, "lang") == "ar" {
                 let _ = node.set_attribute("default", "");
@@ -924,6 +928,20 @@ pub fn toggle() {
     show_hud(true);
 }
 
+pub fn set_playing(playing: bool) {
+    if !is_open() {
+        return;
+    }
+    if playing {
+        if video().paused() {
+            play_video();
+        }
+    } else if !video().paused() {
+        let _ = video().pause();
+    }
+    show_hud(true);
+}
+
 pub fn seek(seconds: f64) {
     let v = video();
     if v.duration().is_finite() && v.duration() > 0. {
@@ -1243,8 +1261,11 @@ fn tick() {
             p.next_deadline = None;
         }
         let waiting = p.episode.is_some() && !p.queue.is_empty();
-        if document().hidden() || (p.ready && v.paused()) {
+        if document().hidden() || v.paused() {
             p.advanced = now;
+            if !p.ready {
+                p.started = now;
+            }
             return (false, next);
         }
         if time > p.last_time + 0.1 || end > p.last_buffer + 0.1 {
@@ -1342,6 +1363,7 @@ pub fn toggle_mute() {
     let v = video();
     let muted = !v.muted();
     v.set_muted(muted);
+    STATE.with(|c| c.borrow_mut().settings.muted = muted);
     pill(if muted { "تم كتم الصوت" } else { "تم تشغيل الصوت" });
 }
 

@@ -275,7 +275,9 @@ pub fn remote_focus_key(key: &str) {
                         | "tvSearchBtn"
                         | "tvSettingsBtn"
                 );
-            if in_top {
+            if in_top
+                && try_el("seriesSection").is_some_and(|s| !s.class_list().contains("hidden"))
+            {
                 if let Some(first_card) = try_el("seriesGrid")
                     .and_then(|g| g.first_element_child())
                     .and_then(|e| e.dyn_into::<HtmlElement>().ok())

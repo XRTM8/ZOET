@@ -24,15 +24,13 @@ async function run(){
   console.log('LIVE unified initial series:',await page.locator('#seriesGrid [data-url]').count());
   await page.waitForTimeout(600);
   await page.screenshot({path:path.join(output,'phone-series.png')});
-  await page.locator('[data-source="krmzi"]').click();
-  await page.waitForFunction(()=>document.querySelector('#seriesGrid').getAttribute('aria-busy')==='false');
   let pages=1;
-  while(await page.locator('#loadMoreSeriesBtn').isVisible()&&pages<12){
+  while(await page.locator('#loadMoreSeriesBtn').isVisible()&&pages<5){
     await page.locator('#loadMoreSeriesBtn').click();
     await page.waitForFunction(()=>document.querySelector('#seriesGrid').getAttribute('aria-busy')==='false');
     pages++;
   }
-  console.log('LIVE Krmzi catalogue:',await page.locator('#seriesGrid [data-url]').count(),'titles across',pages,'pages; exhausted:',!await page.locator('#loadMoreSeriesBtn').isVisible());
+  console.log('LIVE Cinemana catalogue:',await page.locator('#seriesGrid [data-url]').count(),'titles across',pages,'pages; exhausted:',!await page.locator('#loadMoreSeriesBtn').isVisible());
   await page.locator('#seriesGrid [data-action="series"]').first().click();
   await page.locator('.sheet-episode-btn').first().waitFor({timeout:20000});
   console.log('LIVE series episodes:',await page.locator('.sheet-episode-btn').count());

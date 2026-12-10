@@ -84,6 +84,8 @@ pub fn install_hls(url: &str, session: u64, attempt: u64) -> bool {
                             .take_while(char::is_ascii_digit)
                             .collect::<String>()
                             .parse::<u32>()
+                            .ok()
+                            .filter(|&v| v > 0)
                             .unwrap_or(720)
                     } else {
                         720

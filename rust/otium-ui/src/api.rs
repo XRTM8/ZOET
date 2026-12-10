@@ -93,22 +93,7 @@ async fn request(url: &str, signal: Option<&AbortSignal>) -> Result<Value, Strin
     options.set_method("GET");
     options.set_cache(RequestCache::NoStore);
     options.set_signal(Some(&controller.signal()));
-    let resolved_url = if url.starts_with("/api/") {
-        if let Some(custom) =
-            crate::dom::storage("zoet_server_url").or_else(|| crate::dom::storage("otium_server_url"))
-        {
-            let clean = custom.trim().trim_end_matches('/');
-            if !clean.is_empty() {
-                format!("{clean}{url}")
-            } else {
-                url.to_owned()
-            }
-        } else {
-            url.to_owned()
-        }
-    } else {
-        url.to_owned()
-    };
+    let resolved_url = resolve_api_url(url);
     let request = Request::new_with_str_and_init(&resolved_url, &options)
         .map_err(|_| "رابط الطلب غير صالح".to_owned())?;
     let _ = request.headers().set("Accept", "application/json");
@@ -149,6 +134,20 @@ async fn request(url: &str, signal: Option<&AbortSignal>) -> Result<Value, Strin
         return Err("المصدر غير متاح على اتصالك الحالي".to_owned());
     }
     Ok(data)
+}
+
+pub fn resolve_api_url(url: &str) -> String {
+    if url.starts_with("/api/") {
+        if let Some(custom) = crate::dom::storage("zoet_server_url")
+            .or_else(|| crate::dom::storage("otium_server_url"))
+        {
+            let clean = custom.trim().trim_end_matches('/');
+            if !clean.is_empty() {
+                return format!("{clean}{url}");
+            }
+        }
+    }
+    url.to_owned()
 }
 
 pub async fn request_json(url: &str, signal: Option<&AbortSignal>) -> Result<Value, String> {

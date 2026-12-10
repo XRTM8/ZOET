@@ -133,13 +133,21 @@ fn poll_gamepads() {
                 }
             } else if axis_x < -0.55 {
                 if player::is_open() && !app::is_sheet_open() {
-                    player::seek(-5.0);
+                    if player::is_hud_visible() {
+                        player::remote_arrow("arrowleft");
+                    } else {
+                        player::seek(-5.0);
+                    }
                 } else {
                     app::remote_focus_key("ArrowLeft");
                 }
             } else if axis_x > 0.55 {
                 if player::is_open() && !app::is_sheet_open() {
-                    player::seek(5.0);
+                    if player::is_hud_visible() {
+                        player::remote_arrow("arrowright");
+                    } else {
+                        player::seek(5.0);
+                    }
                 } else {
                     app::remote_focus_key("ArrowRight");
                 }
@@ -164,7 +172,19 @@ fn handle_button(btn: usize, just_pressed: bool) {
                     active.click();
                 }
             } else if player::is_open() {
-                player::toggle();
+                if player::is_hud_visible() {
+                    if let Some(active) = document()
+                        .active_element()
+                        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+                        .filter(|e| !matches!(e.tag_name().as_str(), "BODY" | "HTML" | "VIDEO"))
+                    {
+                        active.click();
+                    } else {
+                        player::toggle();
+                    }
+                } else {
+                    player::toggle();
+                }
             } else if let Some(active) = document().active_element().and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
                 active.click();
             } else {

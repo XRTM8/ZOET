@@ -356,7 +356,11 @@ fn restore_arabic_spelling(text: &str) -> Option<String> {
             .find(|(plain, _)| *plain == norm)
             .map(|(_, restored)| (*restored).to_owned())
             .unwrap_or_else(|| raw_word.to_owned());
-        if mapped == raw_word && norm.starts_with("ا") && norm.chars().count() >= 4 {
+        if mapped == raw_word
+            && norm.starts_with('ا')
+            && !norm.starts_with("ال")
+            && norm.chars().count() >= 4
+        {
             // Try common hamza-restored prefix if word starts with plain alif
             let rest: String = raw_word.chars().skip(1).collect();
             if raw_word.starts_with('ا') {

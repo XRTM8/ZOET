@@ -3292,7 +3292,7 @@ html[data-display='tv'] .media-grid {
 /* Fast Card Paint + High-Contrast 10-foot Focus Ring (scale 1.09 + bold white border) */
 html[data-display='tv'] .series-tile {
   border-radius: 14px;
-  contain: layout style paint;
+  contain: layout style;
   content-visibility: auto;
   contain-intrinsic-size: auto 340px;
 }

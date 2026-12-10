@@ -113,10 +113,20 @@ fn is_srt_timing_line(line: &str) -> bool {
     line.contains("-->") && line.contains(':')
 }
 
+fn pad_vtt_timestamp(raw: &str) -> String {
+    let ts = raw.trim().replace(',', ".");
+    if let Some((h, rest)) = ts.split_once(':') {
+        if h.len() == 1 && h.chars().all(|c| c.is_ascii_digit()) {
+            return format!("0{h}:{rest}");
+        }
+    }
+    ts
+}
+
 fn format_vtt_timing(line: &str) -> String {
     let mut parts = line.split("-->");
-    let start = parts.next().unwrap_or("").trim().replace(',', ".");
-    let end = parts.next().unwrap_or("").trim().replace(',', ".");
+    let start = pad_vtt_timestamp(parts.next().unwrap_or(""));
+    let end = pad_vtt_timestamp(parts.next().unwrap_or(""));
     format!("{start} --> {end}")
 }
 
@@ -127,11 +137,22 @@ pub fn srt_to_vtt(raw: &str) -> String {
         return normalized;
     }
     let mut out = String::from("WEBVTT\n\n");
-    for block in normalized.split("\n\n") {
-        let lines: Vec<&str> = block.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        if lines.is_empty() {
-            continue;
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for line in normalized.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !current.is_empty() {
+                blocks.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(trimmed);
         }
+    }
+    if !current.is_empty() {
+        blocks.push(current);
+    }
+    for lines in blocks {
         let timing_idx = lines.iter().position(|l| is_srt_timing_line(l));
         let Some(idx) = timing_idx else {
             continue;
