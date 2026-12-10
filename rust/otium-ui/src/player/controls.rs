@@ -710,6 +710,7 @@ fn gestures() {
                         let rect = layer.get_bounding_client_rect();
                         let forward = gesture.x - rect.left() >= rect.width() / 2.;
                         seek(if forward { 10. } else { -10. });
+                        pill(if forward { "+10 ث" } else { "-10 ث" });
                     }
                 } else {
                     let timer = Timeout::new(290, || {

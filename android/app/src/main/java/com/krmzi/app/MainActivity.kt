@@ -48,8 +48,8 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val TAG = "KrmziMainActivity"
         const val APP_URL = "https://appassets.androidplatform.net/assets/public/index.html"
-        const val FALLBACK_VERSION_NAME = "4.0.1"
-        const val FALLBACK_VERSION_CODE = 46L
+        const val FALLBACK_VERSION_NAME = "4.0.2"
+        const val FALLBACK_VERSION_CODE = 47L
         const val EXPECTED_CERT_SHA256 = "2c6d74a5251577fcdfd8a9df651d52fb2641ff4ef1be6686c8266abed0a0cbf3"
         const val MAX_UPDATE_BYTES = 200L * 1024L * 1024L
         val TRUSTED_UPDATE_HOSTS = setOf(

@@ -1,6 +1,6 @@
 {
   "name": "zoet",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "description": "ZOET by Otium — Rust and WebAssembly Cinemana streaming client",
   "scripts": {
     "start": "cargo run --manifest-path rust/otium-core/Cargo.toml --locked",

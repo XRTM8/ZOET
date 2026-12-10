@@ -1,6 +1,6 @@
 [package]
 name = "otium-core"
-version = "4.0.1"
+version = "4.0.2"
 edition = "2021"
 license = "ISC"
 description = "ZOET by Otium native Cinemana provider, cache, security and streaming engine"
