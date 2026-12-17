@@ -4,36 +4,18 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- Subtle Crimson Under-glow Behind Monogram -->
+    <!-- Subtle outer ring -->
     <path
-        android:fillColor="#1CE02447"
-        android:pathData="M54,54m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
-
-    <!-- Top Platinum Architectural Bar (Safe Zone 33..75) -->
-    <path
-        android:fillColor="#F5F6F8"
-        android:pathData="M36.5,36 H67 L61,43 H36.5 C34.4,43 33,41.5 33,39.5 C33,37.5 34.4,36 36.5,36 Z" />
-
-    <!-- Bottom Platinum Architectural Bar -->
-    <path
-        android:fillColor="#F5F6F8"
-        android:pathData="M47,65 H71.5 C73.6,65 75,66.5 75,68.5 C75,70.5 73.6,72 71.5,72 H41 L47,65 Z" />
-
-    <!-- Diagonal Velvet Crimson Ribbon Stroke -->
-    <path
-        android:fillColor="#E02447"
-        android:pathData="M67,36 L75,36 L41,72 L33,72 Z" />
-    <path
-        android:fillColor="#9C1030"
-        android:pathData="M67,36 L70.8,36 L37,72 L33,72 Z" />
-
-    <!-- XRTM8 Signature Diamond Nuqta (Safe Zone 75,29) -->
+        android:fillColor="#00000000"
+        android:strokeColor="#2A2A2A"
+        android:strokeWidth="2.2"
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z" />
+    <!-- Top bar + diagonal ribbon -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M75,24.2 L79.8,29 L75,33.8 L70.2,29 Z" />
+        android:pathData="M37,37 L71,37 L47,65 L37,65 L57,43 L37,43 Z" />
+    <!-- Bottom bar + play triangle cut -->
     <path
-        android:fillColor="#FFB3C1"
-        android:pathData="M75,26.3 L77.7,29 L75,31.7 L72.3,29 Z" />
-
+        android:fillColor="#E0E0E0"
+        android:pathData="M61,43 L71,43 L51,65 L71,65 L71,71 L37,71 L61,43 Z" />
 </vector>

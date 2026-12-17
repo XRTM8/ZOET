@@ -1,20 +1,12 @@
-# ProGuard / R8 rules for ZOET (com.krmzi.app)
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+# Keep JNI bridge
+-keep class com.otium.zoet.core.RustBridge { *; }
+-keep class com.krmzi.app.RustApi { *; }
 
-# Keep JNI native bridge and methods called from Rust
--keep class com.krmzi.app.RustApi {
-    native <methods>;
-    public <methods>;
-}
--keep class com.krmzi.app.RustApi$* { *; }
-
-# Keep WebView JavaScript bridge methods
--keepclassmembers class com.krmzi.app.MainActivity$KrmziBridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
-
--dontwarn okhttp3.**
--dontwarn okio.**
+# Kotlinx Serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keepclasseswithmembers class kotlinx.serialization.json.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep,includedescriptorclasses class com.otium.zoet.**$$serializer { *; }
+-keepclassmembers class com.otium.zoet.** { *** Companion; }
+-keepclasseswithmembers class com.otium.zoet.** { kotlinx.serialization.KSerializer serializer(...); }

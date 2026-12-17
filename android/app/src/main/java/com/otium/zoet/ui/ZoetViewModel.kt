@@ -1,0 +1,378 @@
+package com.otium.zoet.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import coil.imageLoader
+import coil.request.ImageRequest
+import com.otium.zoet.data.CatalogueItem
+import com.otium.zoet.data.DetailData
+import com.otium.zoet.data.HistoryEntry
+import com.otium.zoet.data.LocalStore
+import com.otium.zoet.data.StreamSource
+import com.otium.zoet.data.SubtitleTrack
+import com.otium.zoet.data.ZoetRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class HomeUiState(
+    val kind: String = "series",
+    val items: List<CatalogueItem> = emptyList(),
+    val page: Int = 1,
+    val hasNext: Boolean = false,
+    val isLoading: Boolean = false,
+    val isAppending: Boolean = false,
+    val error: String? = null
+)
+
+data class SearchUiState(
+    val query: String = "",
+    val hasSearched: Boolean = false,
+    val items: List<CatalogueItem> = emptyList(),
+    val page: Int = 1,
+    val hasNext: Boolean = false,
+    val isLoading: Boolean = false,
+    val isAppending: Boolean = false,
+    val error: String? = null
+)
+
+data class DetailUiState(
+    val item: CatalogueItem? = null,
+    val detail: DetailData? = null,
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+data class PlayerUiState(
+    val isActive: Boolean = false,
+    val item: CatalogueItem? = null,
+    val title: String = "",
+    val episodeNumber: Int = 0,
+    val episodeTitle: String = "",
+    val episodeUrl: String = "",
+    val streams: List<StreamSource> = emptyList(),
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+class ZoetViewModel(application: Application) : AndroidViewModel(application) {
+    private val repo = ZoetRepository()
+    private val store = LocalStore(application)
+
+    val favourites: StateFlow<List<CatalogueItem>> = store.favourites
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val history: StateFlow<List<HistoryEntry>> = store.history
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val episodeProgress: StateFlow<Map<String, Float>> = store.episodeProgress
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val preferredQuality: StateFlow<String?> = store.preferredQuality
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val preferredResizeMode: StateFlow<Int> = store.preferredResizeMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val recentSearches: StateFlow<List<String>> = store.recentSearches
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _homeState = MutableStateFlow(HomeUiState(isLoading = true))
+    val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _searchState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private val _detailState = MutableStateFlow(DetailUiState())
+    val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
+
+    private val _playerState = MutableStateFlow(PlayerUiState())
+    val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
+
+    private var homeJob: Job? = null
+    private var searchJob: Job? = null
+    private var detailJob: Job? = null
+    private var playJob: Job? = null
+    private val cachedHome = mutableMapOf<String, HomeUiState>()
+
+    init {
+        loadHome("series", reset = true)
+        viewModelScope.launch {
+            delay(1200)
+            if (cachedHome.containsKey("movies") || _homeState.value.kind == "movies") return@launch
+            repo.fetchHome("movies", 1).onSuccess { pageData ->
+                if (!cachedHome.containsKey("movies") && _homeState.value.kind != "movies") {
+                    cachedHome["movies"] = HomeUiState(
+                        kind = "movies",
+                        items = pageData.items,
+                        page = pageData.page,
+                        hasNext = pageData.hasNext,
+                        isLoading = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun switchKind(kind: String) {
+        val current = _homeState.value
+        if (current.kind == kind && (current.items.isNotEmpty() || current.isLoading)) return
+        if (!current.isLoading && !current.isAppending && current.error == null && current.items.isNotEmpty()) {
+            cachedHome[current.kind] = current
+        }
+        homeJob?.cancel()
+        val cached = cachedHome[kind]
+        if (cached != null && cached.items.isNotEmpty()) {
+            _homeState.value = cached
+            return
+        }
+        loadHome(kind, reset = true)
+    }
+
+    fun loadHome(kind: String = _homeState.value.kind, reset: Boolean = false) {
+        val current = _homeState.value
+        if (!reset && (current.isLoading || current.isAppending || !current.hasNext)) return
+        homeJob?.cancel()
+        val targetPage = if (reset) 1 else (current.page + 1)
+
+        _homeState.value = if (reset) {
+            HomeUiState(kind = kind, isLoading = true)
+        } else {
+            current.copy(isAppending = true, error = null)
+        }
+
+        homeJob = viewModelScope.launch {
+            repo.fetchHome(kind, targetPage)
+                .onSuccess { pageData ->
+                    val latest = _homeState.value
+                    val merged = if (reset || latest.kind != kind) {
+                        pageData.items
+                    } else {
+                        (latest.items + pageData.items).distinctBy { it.url }
+                    }
+                    val nextState = HomeUiState(
+                        kind = kind,
+                        items = merged,
+                        page = pageData.page,
+                        hasNext = pageData.hasNext,
+                        isLoading = false,
+                        isAppending = false,
+                        error = null
+                    )
+                    cachedHome[kind] = nextState
+                    _homeState.value = nextState
+                    prefetchPosters(pageData.items.map { it.poster })
+                }
+                .onFailure { err ->
+                    _homeState.value = _homeState.value.copy(
+                        isLoading = false,
+                        isAppending = false,
+                        error = err.message ?: "تعذر الاتصال بالمصدر"
+                    )
+                }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchState.value = _searchState.value.copy(query = query)
+    }
+
+    fun performSearch(overrideQuery: String? = null) {
+        val q = (overrideQuery ?: _searchState.value.query).trim()
+        if (q.isEmpty()) return
+        _searchState.value = SearchUiState(query = q, isLoading = true, hasSearched = true)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            store.addSearchQuery(q)
+            repo.search(q, page = 1)
+                .onSuccess { page ->
+                    _searchState.value = _searchState.value.copy(
+                        items = page.items,
+                        page = page.page,
+                        hasNext = page.hasNext,
+                        isLoading = false,
+                        error = null
+                    )
+                }
+                .onFailure { err ->
+                    _searchState.value = _searchState.value.copy(
+                        isLoading = false,
+                        error = err.message ?: "فشل البحث"
+                    )
+                }
+        }
+    }
+
+    fun loadMoreSearch() {
+        val current = _searchState.value
+        if (current.isLoading || current.isAppending || !current.hasNext || current.query.isBlank()) return
+        val activeQuery = current.query.trim()
+        val nextPage = current.page + 1
+        _searchState.value = current.copy(isAppending = true, error = null)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            repo.search(activeQuery, page = nextPage)
+                .onSuccess { pageData ->
+                    val latest = _searchState.value
+                    if (latest.query.trim() != activeQuery) return@onSuccess
+                    _searchState.value = latest.copy(
+                        items = (latest.items + pageData.items).distinctBy { it.url },
+                        page = pageData.page,
+                        hasNext = pageData.hasNext,
+                        isAppending = false,
+                        error = null
+                    )
+                }
+                .onFailure { err ->
+                    _searchState.value = _searchState.value.copy(
+                        isAppending = false,
+                        error = err.message ?: "تعذر تحميل المزيد"
+                    )
+                }
+        }
+    }
+
+    fun loadDetail(item: CatalogueItem) {
+        detailJob?.cancel()
+        _detailState.value = DetailUiState(item = item, isLoading = true)
+        detailJob = viewModelScope.launch {
+            repo.fetchDetail(item.url, item.kind)
+                .onSuccess { detail ->
+                    _detailState.value = DetailUiState(
+                        item = item,
+                        detail = detail,
+                        isLoading = false,
+                        error = null
+                    )
+                }
+                .onFailure { err ->
+                    _detailState.value = DetailUiState(
+                        item = item,
+                        isLoading = false,
+                        error = err.message ?: "تعذر تحميل التفاصيل"
+                    )
+                }
+        }
+    }
+
+    fun startPlayback(
+        item: CatalogueItem,
+        targetUrl: String,
+        title: String,
+        epNum: Int = 0,
+        epTitle: String = "",
+        preloadedStreams: List<StreamSource> = emptyList(),
+        preloadedSubtitles: List<SubtitleTrack> = emptyList()
+    ) {
+        playJob?.cancel()
+        if (targetUrl.isBlank()) {
+            _playerState.value = PlayerUiState(
+                isActive = true,
+                item = item,
+                title = title,
+                error = "رابط الحلقة غير صالح"
+            )
+            return
+        }
+        if (preloadedStreams.isNotEmpty()) {
+            _playerState.value = PlayerUiState(
+                isActive = true,
+                item = item,
+                title = title,
+                episodeNumber = epNum,
+                episodeTitle = epTitle,
+                episodeUrl = targetUrl,
+                streams = preloadedStreams,
+                subtitles = preloadedSubtitles,
+                isLoading = false
+            )
+            return
+        }
+        _playerState.value = PlayerUiState(
+            isActive = true,
+            item = item,
+            title = title,
+            episodeNumber = epNum,
+            episodeTitle = epTitle,
+            episodeUrl = targetUrl,
+            isLoading = true
+        )
+        playJob = viewModelScope.launch {
+            repo.fetchEpisodeMedia(targetUrl)
+                .onSuccess { media ->
+                    _playerState.value = _playerState.value.copy(
+                        streams = media.streams,
+                        subtitles = media.subtitles,
+                        isLoading = false,
+                        error = if (media.streams.isEmpty()) "لا توجد مصادر متاحة" else null
+                    )
+                }
+                .onFailure { err ->
+                    _playerState.value = _playerState.value.copy(
+                        isLoading = false,
+                        error = err.message ?: "تعذر تشغيل الفيديو"
+                    )
+                }
+        }
+    }
+
+    fun closePlayer() {
+        playJob?.cancel()
+        _playerState.value = PlayerUiState()
+    }
+
+    fun toggleFavourite(item: CatalogueItem) {
+        viewModelScope.launch { store.toggleFavourite(item) }
+    }
+
+    fun saveHistory(entry: HistoryEntry) {
+        viewModelScope.launch { store.saveHistory(entry) }
+    }
+
+    fun removeHistory(url: String) {
+        viewModelScope.launch { store.removeHistory(url) }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch { store.clearAllHistory() }
+    }
+
+    fun savePreferredQuality(quality: String) {
+        viewModelScope.launch { store.savePreferredQuality(quality) }
+    }
+
+    fun clearPreferredQuality() {
+        viewModelScope.launch { store.clearPreferredQuality() }
+    }
+
+    fun savePreferredResizeMode(mode: Int) {
+        viewModelScope.launch { store.savePreferredResizeMode(mode) }
+    }
+
+    suspend fun exportBackupJson(): String = store.exportBackupJson()
+
+    suspend fun importBackupJson(raw: String): Boolean = store.importBackupJson(raw)
+
+    private fun prefetchPosters(urls: List<String>) {
+        val app = getApplication<Application>()
+        val loader = app.imageLoader
+        urls.asSequence()
+            .filter { it.isNotBlank() }
+            .take(24)
+            .forEach { url ->
+                loader.enqueue(
+                    ImageRequest.Builder(app)
+                        .data(url)
+                        .size(420, 630)
+                        .build()
+                )
+            }
+    }
+}

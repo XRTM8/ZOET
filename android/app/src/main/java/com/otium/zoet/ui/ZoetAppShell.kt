@@ -1,0 +1,276 @@
+package com.otium.zoet.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.otium.zoet.data.AppUpdateInfo
+import com.otium.zoet.data.CatalogueItem
+import com.otium.zoet.data.HistoryEntry
+import com.otium.zoet.data.UpdateChecker
+import com.otium.zoet.ui.components.SettingsSheet
+import com.otium.zoet.ui.components.TvNavRail
+import com.otium.zoet.ui.components.ZoetTab
+import com.otium.zoet.ui.screens.DetailScreen
+import com.otium.zoet.ui.screens.HomeScreen
+import com.otium.zoet.ui.screens.LibraryScreen
+import com.otium.zoet.ui.screens.PlayerScreen
+import com.otium.zoet.ui.screens.SearchScreen
+import com.otium.zoet.ui.theme.ZoetBackground
+import kotlinx.coroutines.launch
+
+@Composable
+fun ZoetAppShell(viewModel: ZoetViewModel) {
+    val homeState by viewModel.homeState.collectAsState()
+    val searchState by viewModel.searchState.collectAsState()
+    val detailState by viewModel.detailState.collectAsState()
+    val playerState by viewModel.playerState.collectAsState()
+    val favourites by viewModel.favourites.collectAsState()
+    val history by viewModel.history.collectAsState()
+    val episodeProgress by viewModel.episodeProgress.collectAsState()
+    val preferredQuality by viewModel.preferredQuality.collectAsState()
+    val preferredResizeMode by viewModel.preferredResizeMode.collectAsState()
+    val recentSearches by viewModel.recentSearches.collectAsState()
+
+    val seriesGridState = rememberLazyGridState()
+    val moviesGridState = rememberLazyGridState()
+    val activeHomeGridState = if (homeState.kind == "movies") moviesGridState else seriesGridState
+    var currentTab by rememberSaveable { mutableStateOf(ZoetTab.HOME) }
+    var searchFocusTrigger by remember { mutableIntStateOf(0) }
+    var activeDetailItem by remember { mutableStateOf<CatalogueItem?>(null) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        availableUpdate = UpdateChecker.checkForUpdate()
+    }
+
+    if (playerState.isActive) {
+        val savedPos = history.firstOrNull {
+            it.url == playerState.item?.url && it.episodeNumber == playerState.episodeNumber
+        }?.positionMs ?: 0L
+        val episodes = detailState.detail?.episodes.orEmpty()
+        val currentEpIdx = episodes.indexOfFirst { it.number == playerState.episodeNumber }
+        val nextEp = if (currentEpIdx >= 0 && currentEpIdx + 1 < episodes.size) episodes[currentEpIdx + 1] else null
+
+        PlayerScreen(
+            title = playerState.title,
+            streams = playerState.streams,
+            subtitles = playerState.subtitles,
+            preferredQuality = preferredQuality,
+            initialResizeMode = preferredResizeMode,
+            initialPositionMs = savedPos,
+            hasNextEpisode = nextEp != null,
+            isLoading = playerState.isLoading,
+            error = playerState.error,
+            onBack = { viewModel.closePlayer() },
+            onRetry = {
+                val item = playerState.item
+                if (item != null && playerState.episodeUrl.isNotEmpty()) {
+                    viewModel.startPlayback(
+                        item = item,
+                        targetUrl = playerState.episodeUrl,
+                        title = playerState.title,
+                        epNum = playerState.episodeNumber,
+                        epTitle = playerState.episodeTitle
+                    )
+                }
+            },
+            onNextEpisode = {
+                val item = playerState.item
+                if (item != null && nextEp != null) {
+                    viewModel.startPlayback(
+                        item = item,
+                        targetUrl = nextEp.url,
+                        title = "${item.title} - ${nextEp.title.ifEmpty { "الحلقة ${nextEp.number}" }}",
+                        epNum = nextEp.number,
+                        epTitle = nextEp.title
+                    )
+                }
+            },
+            onSelectQuality = { viewModel.savePreferredQuality(it) },
+            onSelectResizeMode = { viewModel.savePreferredResizeMode(it) },
+            onSavePosition = { pos, dur ->
+                playerState.item?.let { item ->
+                    viewModel.saveHistory(
+                        HistoryEntry(
+                            id = item.id,
+                            title = item.title,
+                            poster = item.poster,
+                            url = item.url,
+                            kind = item.kind,
+                            episodeNumber = playerState.episodeNumber,
+                            episodeTitle = playerState.episodeTitle,
+                            episodeUrl = playerState.episodeUrl,
+                            positionMs = pos,
+                            durationMs = dur
+                        )
+                    )
+                }
+            }
+        )
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ZoetBackground)
+    ) {
+        val detailItem = activeDetailItem
+        if (detailItem != null) {
+            val isFav = favourites.any { it.url == detailItem.url || it.id == detailItem.id }
+            val lastEp = history.firstOrNull { it.url == detailItem.url || it.id == detailItem.id }?.episodeNumber ?: 0
+            DetailScreen(
+                state = detailState,
+                isFavourite = isFav,
+                lastWatchedEpisode = lastEp,
+                episodeProgress = episodeProgress,
+                onBack = { activeDetailItem = null },
+                onRetry = { viewModel.loadDetail(detailItem) },
+                onToggleFavourite = { viewModel.toggleFavourite(it) },
+                onPlayMovie = { item ->
+                    viewModel.startPlayback(
+                        item = item,
+                        targetUrl = item.url,
+                        title = item.title,
+                        preloadedStreams = detailState.detail?.streams.orEmpty(),
+                        preloadedSubtitles = detailState.detail?.subtitles.orEmpty()
+                    )
+                },
+                onPlayEpisode = { item, ep ->
+                    viewModel.startPlayback(
+                        item = item,
+                        targetUrl = ep.url,
+                        title = "${item.title} - ${ep.title.ifEmpty { "الحلقة ${ep.number}" }}",
+                        epNum = ep.number,
+                        epTitle = ep.title
+                    )
+                }
+            )
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                BackHandler(enabled = currentTab != ZoetTab.HOME && !showSettings) {
+                    currentTab = ZoetTab.HOME
+                }
+                TvNavRail(
+                    currentTab = currentTab,
+                    hasUpdateBadge = availableUpdate != null,
+                    onSelectTab = { tab ->
+                        currentTab = tab
+                        if (tab == ZoetTab.SEARCH) searchFocusTrigger++
+                    },
+                    onHomeReselect = { scope.launch { activeHomeGridState.animateScrollToItem(0) } },
+                    onOpenSettings = { showSettings = true }
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    when (currentTab) {
+                        ZoetTab.HOME -> HomeScreen(
+                            state = homeState,
+                            history = history,
+                            favourites = favourites,
+                            gridState = activeHomeGridState,
+                            onSwitchKind = { viewModel.switchKind(it) },
+                            onLoadMore = { viewModel.loadHome(reset = false) },
+                            onRetry = { viewModel.loadHome(reset = true) },
+                            onToggleFavourite = { viewModel.toggleFavourite(it) },
+                            onRemoveHistory = { viewModel.removeHistory(it) },
+                            onResumeHistory = { entry ->
+                                val item = CatalogueItem(
+                                    id = entry.id,
+                                    title = entry.title,
+                                    poster = entry.poster,
+                                    url = entry.url,
+                                    kind = entry.kind
+                                )
+                                if (entry.episodeUrl.isNotEmpty()) {
+                                    val title = if (entry.episodeNumber > 0) {
+                                        "${entry.title} - ${entry.episodeTitle.ifEmpty { "الحلقة ${entry.episodeNumber}" }}"
+                                    } else entry.title
+                                    viewModel.startPlayback(
+                                        item = item,
+                                        targetUrl = entry.episodeUrl,
+                                        title = title,
+                                        epNum = entry.episodeNumber,
+                                        epTitle = entry.episodeTitle
+                                    )
+                                } else {
+                                    activeDetailItem = item
+                                    viewModel.loadDetail(item)
+                                }
+                            },
+                            onItemClick = { item ->
+                                activeDetailItem = item
+                                viewModel.loadDetail(item)
+                            }
+                        )
+                        ZoetTab.SEARCH -> SearchScreen(
+                            state = searchState,
+                            suggestedItems = homeState.items,
+                            favourites = favourites,
+                            recentSearches = recentSearches,
+                            focusRequestTrigger = searchFocusTrigger,
+                            onQueryChange = { viewModel.updateSearchQuery(it) },
+                            onSearch = { viewModel.performSearch(it) },
+                            onLoadMore = { viewModel.loadMoreSearch() },
+                            onToggleFavourite = { viewModel.toggleFavourite(it) },
+                            onItemClick = { item ->
+                                activeDetailItem = item
+                                viewModel.loadDetail(item)
+                            }
+                        )
+                        ZoetTab.LIBRARY -> LibraryScreen(
+                            favourites = favourites,
+                            history = history,
+                            onToggleFavourite = { viewModel.toggleFavourite(it) },
+                            onRemoveHistory = { viewModel.removeHistory(it) },
+                            onExploreHome = { currentTab = ZoetTab.HOME },
+                            onItemClick = { item ->
+                                activeDetailItem = item
+                                viewModel.loadDetail(item)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            availableUpdate = availableUpdate,
+            preferredQuality = preferredQuality,
+            hasHistory = history.isNotEmpty(),
+            onUpdateFound = { availableUpdate = it },
+            onSelectQuality = { q ->
+                if (q == null) viewModel.clearPreferredQuality() else viewModel.savePreferredQuality(q)
+            },
+            onResetQuality = { viewModel.clearPreferredQuality() },
+            onClearHistory = { viewModel.clearAllHistory() },
+            onExportBackup = { viewModel.exportBackupJson() },
+            onImportBackup = { viewModel.importBackupJson(it) },
+            onDismiss = { showSettings = false }
+        )
+    }
+}

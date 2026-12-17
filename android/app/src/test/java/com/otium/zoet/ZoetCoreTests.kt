@@ -1,0 +1,156 @@
+package com.otium.zoet
+
+import com.otium.zoet.data.UpdateChecker
+import com.otium.zoet.data.ZoetRepository
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ZoetCoreTests {
+
+    @Test
+    fun `version comparison handles patch and minor bumps`() {
+        assertTrue(UpdateChecker.isNewerVersion("1.3.0", "1.2.4"))
+        assertTrue(UpdateChecker.isNewerVersion("1.2.5", "1.2.4"))
+        assertFalse(UpdateChecker.isNewerVersion("1.2.4", "1.2.4"))
+        assertFalse(UpdateChecker.isNewerVersion("1.2.3", "1.2.4"))
+    }
+
+    @Test
+    fun `cinemana series catalogue parsing maps artwork, rating, and url`() {
+        val raw = """
+            {
+              "page": 1,
+              "hasNext": true,
+              "series": [
+                {
+                  "url": "cinemana:1310480",
+                  "title": "الخليفة",
+                  "artwork": "https://cdn.example.com/poster.jpg",
+                  "mediaType": "series",
+                  "year": "2025",
+                  "rating": "7.4"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val page = ZoetRepository().parseCataloguePage(raw, "series", 1)
+        assertTrue(page.hasNext)
+        assertEquals(1, page.items.size)
+        assertEquals("cinemana:1310480", page.items[0].url)
+        assertEquals("https://cdn.example.com/poster.jpg", page.items[0].poster)
+        assertEquals("7.4", page.items[0].rating)
+    }
+
+    @Test
+    fun `cinemana movies catalogue parsing handles episodes key`() {
+        val raw = """
+            {
+              "page": 1,
+              "hasNext": false,
+              "episodes": [
+                {
+                  "url": "cinemana:999",
+                  "title": "فيلم تجريبي",
+                  "thumbnail": "https://cdn.example.com/movie.jpg",
+                  "mediaType": "movie",
+                  "year": "2024",
+                  "rating": "0"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val page = ZoetRepository().parseCataloguePage(raw, "movies", 1)
+        assertFalse(page.hasNext)
+        assertEquals(1, page.items.size)
+        assertEquals("movies", page.items[0].kind)
+        assertEquals("", page.items[0].rating)
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun `repository throws on upstream error json`() {
+        ZoetRepository().parseCataloguePage("""{"error":"Unknown endpoint"}""", "series", 1)
+    }
+
+    @Test
+    fun `cinemana detail sorts episodes, qualities, and extracts subtitles`() {
+        val raw = """
+            {
+              "title": "تحت الارض",
+              "rating": "8.5",
+              "episodes": [
+                {"url": "cinemana:20", "episodeNum": "1", "season": "2", "title": "الحلقة 1"},
+                {"url": "cinemana:10", "episodeNum": "10", "season": "1", "title": "الحلقة 10"},
+                {"url": "cinemana:2", "episodeNum": "2", "season": "1", "title": "الحلقة 2"}
+              ],
+              "directStreams": [
+                {"quality": "360p", "url": "https://cdn.example.com/360.mp4"},
+                {"quality": "1080p", "url": "https://cdn.example.com/1080.mp4"},
+                {"quality": "720p", "url": "https://cdn.example.com/720.mp4"}
+              ],
+              "subtitles": [
+                {"url": "https://cdn.example.com/ar.vtt", "lang": "ar", "label": "العربية"}
+              ]
+            }
+        """.trimIndent()
+
+        val detail = ZoetRepository().parseDetail(raw)
+        assertEquals(listOf(1, 1, 2), detail.episodes.map { it.season })
+        assertEquals(listOf(2, 10, 1), detail.episodes.map { it.number })
+        assertEquals(listOf("1080p", "720p", "360p"), detail.streams.map { it.label })
+        assertEquals(1, detail.subtitles.size)
+        assertEquals("العربية", detail.subtitles[0].label)
+    }
+
+    @Test
+    fun `version comparison handles prerelease tags`() {
+        assertTrue(UpdateChecker.isNewerVersion("1.3.1-beta1", "1.3.0"))
+        assertTrue(UpdateChecker.isNewerVersion("1.3.6", "1.3.6-rc1"))
+        assertFalse(UpdateChecker.isNewerVersion("1.3.6-rc1", "1.3.6"))
+    }
+
+    @Test
+    fun `trusted download url allows only github https hosts`() {
+        assertTrue(UpdateChecker.isTrustedDownloadUrl("https://github.com/XRTM8/ZOETX/releases/download/v1.3.6/app.apk"))
+        assertTrue(UpdateChecker.isTrustedDownloadUrl("https://objects.githubusercontent.com/some/path.apk"))
+        assertFalse(UpdateChecker.isTrustedDownloadUrl("http://github.com/XRTM8/ZOETX/releases/download/v1.3.6/app.apk"))
+        assertFalse(UpdateChecker.isTrustedDownloadUrl("https://evil.example.com/app.apk"))
+    }
+
+    @Test
+    fun `4k and uhd streams sort above 1080p`() {
+        val raw = """
+            {
+              "title": "فيلم 4K",
+              "directStreams": [
+                {"quality": "720p", "url": "https://cdn.example.com/720.mp4"},
+                {"quality": "4K", "url": "https://cdn.example.com/4k.mp4"},
+                {"quality": "1080p", "url": "https://cdn.example.com/1080.mp4"}
+              ]
+            }
+        """.trimIndent()
+        val detail = ZoetRepository().parseDetail(raw)
+        assertEquals(listOf("4K", "1080p", "720p"), detail.streams.map { it.label })
+    }
+
+    @Test
+    fun `catalogue parsing skips malformed entries and preserves series mediaType`() {
+        val raw = """
+            {
+              "page": 1,
+              "hasNext": false,
+              "results": [
+                null,
+                "invalid",
+                {"url": "cinemana:10", "title": "مسلسل", "mediaType": "series"}
+              ]
+            }
+        """.trimIndent()
+        val page = ZoetRepository().parseCataloguePage(raw, "movies", 1)
+        assertEquals(1, page.items.size)
+        assertEquals("series", page.items[0].kind)
+    }
+}
