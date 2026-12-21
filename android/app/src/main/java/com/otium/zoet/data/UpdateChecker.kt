@@ -2,6 +2,7 @@ package com.otium.zoet.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -27,12 +28,14 @@ import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class AppUpdateInfo(
     val versionName: String,
     val downloadUrl: String,
     val releaseNotes: String = "",
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val sha256: String = ""
 )
 
 data class UpdateDownloadState(
@@ -50,7 +53,7 @@ object UpdateChecker {
     private val _downloadState = MutableStateFlow(UpdateDownloadState())
     val downloadState: StateFlow<UpdateDownloadState> = _downloadState.asStateFlow()
 
-    fun startDownload(context: Context, url: String) {
+    fun startDownload(context: Context, url: String, expectedSha256: String = "") {
         if (downloadJob?.isActive == true) return
         val appContext = context.applicationContext
         _downloadState.value = UpdateDownloadState(isDownloading = true, progress = 0f, statusMessage = null)
@@ -58,6 +61,7 @@ object UpdateChecker {
             val ok = downloadAndInstall(
                 context = appContext,
                 url = url,
+                expectedSha256 = expectedSha256,
                 onProgress = { p ->
                     _downloadState.value = _downloadState.value.copy(progress = p)
                 }
@@ -65,7 +69,7 @@ object UpdateChecker {
             _downloadState.value = UpdateDownloadState(
                 isDownloading = false,
                 progress = 0f,
-                statusMessage = if (ok) null else "تعذر تنزيل التحديث أو يلزم السماح بتثبيت التطبيقات"
+                statusMessage = if (ok) null else "تعذر تنزيل التحديث أو التحقق من توقيعه"
             )
         }
     }
@@ -116,12 +120,14 @@ object UpdateChecker {
             val assetObj = matched?.jsonObject
             val url = assetObj?.get("browser_download_url")?.jsonPrimitive?.contentOrNull.orEmpty()
             val size = assetObj?.get("size")?.jsonPrimitive?.longOrNull ?: 0L
+            val sha256 = parseSha256Digest(assetObj?.get("digest")?.jsonPrimitive?.contentOrNull)
             val notes = root["body"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val info = if (!isTrustedDownloadUrl(url)) null else AppUpdateInfo(
                 versionName = tag,
                 downloadUrl = url,
                 releaseNotes = notes,
-                sizeBytes = size
+                sizeBytes = size,
+                sha256 = sha256
             )
             Result.success(info)
         } catch (e: CancellationException) {
@@ -136,6 +142,7 @@ object UpdateChecker {
     suspend fun downloadAndInstall(
         context: Context,
         url: String,
+        expectedSha256: String = "",
         onProgress: (Float) -> Unit = {}
     ): Boolean = withContext(Dispatchers.IO) {
         if (!isTrustedDownloadUrl(url)) return@withContext false
@@ -194,6 +201,17 @@ object UpdateChecker {
                 }
             }
 
+            val normalizedHash = parseSha256Digest(expectedSha256)
+            if (normalizedHash.isNotEmpty() && !verifyFileSha256(outFile, normalizedHash)) {
+                outFile.delete()
+                return@withContext false
+            }
+
+            if (!verifyApkPackageAndSigner(context, outFile)) {
+                outFile.delete()
+                return@withContext false
+            }
+
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
@@ -212,6 +230,65 @@ object UpdateChecker {
         } finally {
             conn?.disconnect()
         }
+    }
+
+    internal fun parseSha256Digest(raw: String?): String {
+        val cleaned = raw?.trim()?.lowercase()?.removePrefix("sha256:").orEmpty()
+        return if (cleaned.length == 64 && cleaned.all { it in '0'..'9' || it in 'a'..'f' }) cleaned else ""
+    }
+
+    private fun verifyFileSha256(file: File, expectedHex: String): Boolean {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                digest.update(buf, 0, read)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        return actual.equals(expectedHex, ignoreCase = true)
+    }
+
+    private fun verifyApkPackageAndSigner(context: Context, apkFile: File): Boolean {
+        val pm = context.packageManager
+        val installedSigner = getInstalledSignerSha256(pm, context.packageName) ?: return false
+        val archiveFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, archiveFlags) ?: return false
+        if (archiveInfo.packageName != context.packageName) return false
+        val archiveSigner = extractSingleSignerSha256(archiveInfo) ?: return false
+        return installedSigner.equals(archiveSigner, ignoreCase = true)
+    }
+
+    private fun getInstalledSignerSha256(pm: PackageManager, packageName: String): String? {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val pkgInfo = runCatching { pm.getPackageInfo(packageName, flags) }.getOrNull() ?: return null
+        return extractSingleSignerSha256(pkgInfo)
+    }
+
+    private fun extractSingleSignerSha256(info: android.content.pm.PackageInfo): String? {
+        val bytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return null
+            if (signingInfo.hasMultipleSigners()) return null
+            signingInfo.apkContentsSigners?.singleOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.singleOrNull()?.toByteArray()
+        } ?: return null
+        return MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
     }
 
     internal fun isTrustedDownloadUrl(rawUrl: String): Boolean {

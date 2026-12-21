@@ -48,6 +48,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -61,6 +63,7 @@ import com.otium.zoet.ui.player.PlayerBottomBar
 import com.otium.zoet.ui.player.PlayerSystemUi
 import com.otium.zoet.ui.player.PlayerTopBar
 import com.otium.zoet.ui.player.QualitySelectionSheet
+import com.otium.zoet.ui.player.SubtitleSelectionSheet
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -97,9 +100,13 @@ fun PlayerScreen(
     var triedIndices by remember(streams) { mutableStateOf(emptySet<Int>()) }
     var retryNonce by remember { mutableIntStateOf(0) }
     var showQualitySheet by remember { mutableStateOf(false) }
+    var showSubtitleSheet by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var hudTouchNonce by remember { mutableIntStateOf(0) }
-    var subtitlesEnabled by remember { mutableStateOf(true) }
+    var selectedSubtitleIndex by remember(subtitles) {
+        mutableIntStateOf(if (subtitles.isNotEmpty()) 0 else -1)
+    }
+    val subtitlesEnabled = selectedSubtitleIndex >= 0
     var showNextOverlay by remember { mutableStateOf(false) }
     var nextOverlayDismissed by remember(streams, title) { mutableStateOf(false) }
     var resizeModeIndex by remember { mutableIntStateOf(initialResizeMode.coerceIn(0, 2)) }
@@ -134,6 +141,7 @@ fun PlayerScreen(
 
     BackHandler {
         when {
+            showSubtitleSheet -> showSubtitleSheet = false
             showQualitySheet -> showQualitySheet = false
             controlsVisible -> controlsVisible = false
             else -> onBack()
@@ -160,8 +168,8 @@ fun PlayerScreen(
     }
 
     // Auto-hide HUD after inactivity while playing
-    LaunchedEffect(controlsVisible, isPlayingState, showQualitySheet, hudTouchNonce) {
-        if (controlsVisible && isPlayingState && !showQualitySheet) {
+    LaunchedEffect(controlsVisible, isPlayingState, showQualitySheet, showSubtitleSheet, hudTouchNonce) {
+        if (controlsVisible && isPlayingState && !showQualitySheet && !showSubtitleSheet) {
             delay(4500)
             controlsVisible = false
         }
@@ -208,17 +216,43 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(subtitlesEnabled) {
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
-            .build()
+    fun applySubtitleSelection(index: Int) {
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        if (index < 0 || index >= subtitles.size) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            val target = subtitles[index]
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            val textGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            val matchedGroup = textGroups.firstOrNull { group ->
+                val fmt = group.getTrackFormat(0)
+                (target.label.isNotBlank() && fmt.label.equals(target.label, ignoreCase = true)) ||
+                    (target.lang.isNotBlank() && fmt.language.equals(target.lang, ignoreCase = true))
+            } ?: textGroups.getOrNull(index)
+            if (matchedGroup != null) {
+                builder.setOverrideForType(TrackSelectionOverride(matchedGroup.mediaTrackGroup, 0))
+            } else if (target.lang.isNotBlank()) {
+                builder.setPreferredTextLanguage(target.lang)
+            }
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
     }
 
-    DisposableEffect(exoPlayer, hasNextEpisode, streams) {
+    LaunchedEffect(selectedSubtitleIndex, subtitles) {
+        applySubtitleSelection(selectedSubtitleIndex)
+    }
+
+    DisposableEffect(exoPlayer, hasNextEpisode, streams, subtitles) {
         val listener = object : Player.Listener {
             override fun onAudioSessionIdChanged(newSessionId: Int) {
                 audioSessionId = newSessionId
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                if (subtitles.isNotEmpty() && selectedSubtitleIndex >= 0) {
+                    applySubtitleSelection(selectedSubtitleIndex)
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -400,8 +434,13 @@ fun PlayerScreen(
                     gestureHint = if (audioBoostEnabled) "تعزيز الصوت مفعل" else "الصوت القياسي"
                 },
                 onToggleSubtitles = {
-                    subtitlesEnabled = !subtitlesEnabled
-                    gestureHint = if (subtitlesEnabled) "الترجمة مفعلة" else "الترجمة متوقفة"
+                    if (subtitles.size > 1) {
+                        showSubtitleSheet = true
+                    } else {
+                        val next = if (subtitlesEnabled) -1 else 0
+                        selectedSubtitleIndex = next
+                        gestureHint = if (next >= 0) "الترجمة مفعلة" else "الترجمة متوقفة"
+                    }
                 },
                 onNextEpisode = currentOnNextEpisode,
                 onCycleResize = {
@@ -495,6 +534,23 @@ fun PlayerScreen(
                 showQualitySheet = false
             },
             onDismiss = { showQualitySheet = false }
+        )
+    }
+
+    if (showSubtitleSheet) {
+        SubtitleSelectionSheet(
+            subtitles = subtitles,
+            selectedIndex = selectedSubtitleIndex,
+            onSelect = { idx ->
+                selectedSubtitleIndex = idx
+                gestureHint = if (idx < 0) {
+                    "الترجمة متوقفة"
+                } else {
+                    subtitles[idx].label.ifBlank { subtitles[idx].lang.ifBlank { "ترجمة ${idx + 1}" } }
+                }
+                showSubtitleSheet = false
+            },
+            onDismiss = { showSubtitleSheet = false }
         )
     }
 }

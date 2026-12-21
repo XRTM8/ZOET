@@ -226,7 +226,11 @@ fun SettingsSheet(
                             Button(
                                 onClick = {
                                     statusMessage = null
-                                    UpdateChecker.startDownload(context, availableUpdate.downloadUrl)
+                                    UpdateChecker.startDownload(
+                                        context,
+                                        availableUpdate.downloadUrl,
+                                        availableUpdate.sha256
+                                    )
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {

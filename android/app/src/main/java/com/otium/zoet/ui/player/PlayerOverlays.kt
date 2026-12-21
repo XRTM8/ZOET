@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.otium.zoet.data.StreamSource
+import com.otium.zoet.data.SubtitleTrack
 import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.components.tvFocusableItem
 import com.otium.zoet.ui.theme.ZoetSurface
@@ -324,6 +325,80 @@ fun QualitySelectionSheet(
                         Text(
                             text = source.label.ifEmpty { "جودة ${idx + 1}" },
                             color = if (idx == selectedIndex) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SubtitleSelectionSheet(
+    subtitles: List<SubtitleTrack>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val selectedFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { selectedFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = ZoetSurface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 420.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("اختر الترجمة", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(4.dp))
+                val offMod = if (selectedIndex < 0) Modifier.focusRequester(selectedFocus) else Modifier
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selectedIndex < 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = offMod
+                        .fillMaxWidth()
+                        .tvFocusableItem(
+                            shape = RoundedCornerShape(12.dp),
+                            focusedScale = 1.02f,
+                            onClick = { onSelect(-1) }
+                        )
+                ) {
+                    Text(
+                        text = "إيقاف الترجمة",
+                        color = if (selectedIndex < 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+                subtitles.forEachIndexed { idx, track ->
+                    val isSelected = idx == selectedIndex
+                    val rowMod = if (isSelected) Modifier.focusRequester(selectedFocus) else Modifier
+                    val label = track.label.ifBlank { track.lang.ifBlank { "ترجمة ${idx + 1}" } }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = rowMod
+                            .fillMaxWidth()
+                            .tvFocusableItem(
+                                shape = RoundedCornerShape(12.dp),
+                                focusedScale = 1.02f,
+                                onClick = { onSelect(idx) }
+                            )
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(14.dp)
                         )
                     }

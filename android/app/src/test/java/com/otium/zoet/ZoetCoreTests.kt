@@ -153,4 +153,15 @@ class ZoetCoreTests {
         assertEquals(1, page.items.size)
         assertEquals("series", page.items[0].kind)
     }
+
+    @Test
+    fun `sha256 digest parser validates prefixed and rejects malformed hashes`() {
+        val valid = "a".repeat(64)
+        assertEquals(valid, UpdateChecker.parseSha256Digest("sha256:$valid"))
+        assertEquals(valid, UpdateChecker.parseSha256Digest("SHA256:${valid.uppercase()}"))
+        assertEquals(valid, UpdateChecker.parseSha256Digest(valid))
+        assertEquals("", UpdateChecker.parseSha256Digest("sha256:short"))
+        assertEquals("", UpdateChecker.parseSha256Digest("z".repeat(64)))
+        assertEquals("", UpdateChecker.parseSha256Digest(null))
+    }
 }
