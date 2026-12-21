@@ -128,6 +128,28 @@ impl Engine {
             .or_insert_with(|| Arc::new(AsyncMutex::new(None)))
             .clone();
         let mut guard = flight.lock().await;
+        struct FlightGuard<'a> {
+            flights: &'a Mutex<HashMap<String, Flight>>,
+            key: String,
+            flight: Flight,
+        }
+        impl Drop for FlightGuard<'_> {
+            fn drop(&mut self) {
+                let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
+                if flights
+                    .get(&self.key)
+                    .map(|existing| Arc::ptr_eq(existing, &self.flight))
+                    .unwrap_or(false)
+                {
+                    flights.remove(&self.key);
+                }
+            }
+        }
+        let _flight_cleanup = FlightGuard {
+            flights: &self.flights,
+            key: key.clone(),
+            flight: flight.clone(),
+        };
         if let Some(result) = guard.as_ref() {
             return result.clone();
         }
@@ -165,14 +187,6 @@ impl Engine {
             );
         }
         *guard = Some(result.clone());
-        let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
-        if flights
-            .get(&key)
-            .map(|existing| Arc::ptr_eq(existing, &flight))
-            .unwrap_or(false)
-        {
-            flights.remove(&key);
-        }
         result
     }
 
@@ -185,9 +199,13 @@ impl Engine {
             return Ok(());
         }
         let port = url.port_or_known_default().unwrap_or(443);
-        let addrs = tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|_| "Provider DNS resolution failed".to_owned())?;
+        let addrs = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::net::lookup_host((host, port)),
+        )
+        .await
+        .map_err(|_| "Provider DNS resolution timeout".to_owned())?
+        .map_err(|_| "Provider DNS resolution failed".to_owned())?;
         let mut any = false;
         for addr in addrs {
             any = true;
@@ -436,7 +454,12 @@ impl Engine {
             return Err("Unsupported stream request".into());
         }
         let url = safe_media(target).ok_or("Invalid media URL")?;
-        let response = self.fetch(url, 12, media_host, range).await?;
+        let effective_range = if url.path().to_ascii_lowercase().ends_with(".m3u8") {
+            None
+        } else {
+            range
+        };
+        let response = self.fetch(url, 12, media_host, effective_range).await?;
         let status = response.status().as_u16();
         let mime = response
             .headers()

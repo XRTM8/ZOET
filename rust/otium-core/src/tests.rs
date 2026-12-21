@@ -220,3 +220,48 @@ fn byte_stream_is_chunked_and_closes_at_eof() {
         assert!(body.read(2).await.unwrap().is_empty());
     });
 }
+
+#[test]
+fn media_host_rejects_api_paths_and_encoded_slashes() {
+    assert!(safe_media("https://cinemana.shabakaty.com/api/android/latestSeries").is_none());
+    assert!(safe_media("https://cnth2.shabakaty.com/video/stream.m3u8").is_some());
+    assert!(!valid_cinemana_path(
+        "video/V/2/itemsPerPage/20/video_title_search/abc%2Fdef/itemsPerPage/12/pageNumber/0/level/0"
+    ));
+}
+
+#[test]
+fn special_use_ipv4_and_ipv6_are_blocked() {
+    for raw in [
+        "192.0.0.1",
+        "192.88.99.1",
+        "240.0.0.1",
+        "64:ff9b::127.0.0.1",
+        "2002:7f00:1::",
+        "2001:0::1",
+        "100::1",
+        "fec0::1",
+    ] {
+        assert!(!is_public_ip(raw.parse().unwrap()), "expected blocked: {raw}");
+    }
+}
+
+#[test]
+fn cinemana_rejects_empty_info_and_preserves_movie_title() {
+    assert!(cinemana::normalize_episode_detail(&json!({}), &json!([])).is_err());
+    let movie = json!({
+        "nb": "999",
+        "en_title": "Test Movie",
+        "kind": "2",
+        "mediaType": "movie",
+        "episodeNummer": "1"
+    });
+    let files = json!([{
+        "container": "mp4",
+        "resolution": "1080p",
+        "videoUrl": "https://cnth2.shabakaty.com/movies/999.mp4"
+    }]);
+    let normalized = cinemana::normalize_episode_detail(&movie, &files).unwrap();
+    assert_eq!(normalized["title"], "Test Movie");
+    assert_eq!(normalized["mediaType"], "movie");
+}

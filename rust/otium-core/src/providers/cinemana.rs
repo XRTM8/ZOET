@@ -185,6 +185,9 @@ pub fn paginated(items: Vec<Value>, page: u32, key: &str, size: usize) -> Value 
 }
 
 pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
+    if !info.is_object() || text(info, "nb").is_empty() {
+        return json!({ "error": "بيانات المسلسل غير متاحة", "isSuccess": false });
+    }
     let mut result = card(info);
     result["poster"] = json!(artwork(info));
     result["story"] = json!(first_text(info, &["ar_content", "en_content"]));
@@ -206,7 +209,11 @@ pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
             ep["edition"] = json!(series_edition);
             ep["season"] = json!(if season.is_empty() { "1" } else { &season });
             ep["seriesUrl"] = json!(&series_root);
-            ep["title"] = json!(format!("الحلقة {num}"));
+            ep["title"] = json!(if num.is_empty() {
+                title(item)
+            } else {
+                format!("الحلقة {num}")
+            });
             ep
         })
         .collect();
@@ -222,6 +229,9 @@ pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
 }
 
 pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Value, String> {
+    if !info.is_object() || text(info, "nb").is_empty() {
+        return Err("بيانات العمل غير متاحة".to_owned());
+    }
     let mut result = card(info);
     result["poster"] = json!(artwork(info));
     result["story"] = json!(first_text(info, &["ar_content", "en_content"]));
@@ -240,7 +250,7 @@ pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Valu
         .filter_map(|file| {
             let container = text(file, "container").to_lowercase();
             let url = text(file, "videoUrl");
-            if !url.starts_with("https://")
+            if crate::security::safe_media(&url).is_none()
                 || !["mp4", "m3u8", "hls"].contains(&container.as_str())
             {
                 return None;
@@ -264,7 +274,9 @@ pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Valu
         .iter()
         .filter_map(|track| {
             let url = text(track, "file");
-            if text(track, "extention").to_lowercase() != "vtt" || !url.starts_with("https://") {
+            if text(track, "extention").to_lowercase() != "vtt"
+                || crate::security::safe_subtitle(&url).is_none()
+            {
                 return None;
             }
             let lang = text(track, "type");
@@ -282,12 +294,11 @@ pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Valu
     result["episodeNum"] = json!(text(info, "episodeNummer"));
     result["season"] = json!(first_text(info, &["season"]));
     result["isSuccess"] = json!(true);
-    if text(info, "kind") != "1" {
-        result["title"] = json!(format!(
-            "{} · الحلقة {}",
-            title(info),
-            text(info, "episodeNummer")
-        ));
+    if !is_movie {
+        let ep_num = text(info, "episodeNummer");
+        if !ep_num.is_empty() {
+            result["title"] = json!(format!("{} · الحلقة {ep_num}", title(info)));
+        }
     }
     Ok(result)
 }

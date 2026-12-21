@@ -1,0 +1,21 @@
+name: Rust Core CI
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["rust/otium-core/**"]
+  pull_request:
+    paths: ["rust/otium-core/**"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run unit & HTTP tests
+        run: cargo test --manifest-path rust/otium-core/Cargo.toml --locked
+      - name: Run Clippy
+        run: cargo clippy --manifest-path rust/otium-core/Cargo.toml --locked -- -D warnings

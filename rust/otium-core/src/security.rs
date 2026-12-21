@@ -2,9 +2,8 @@
 
 use regex::Regex;
 use std::{
-    collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::{Arc, Mutex, OnceLock},
+    sync::OnceLock,
 };
 use url::Url;
 
@@ -12,16 +11,41 @@ pub const CINEMANA_BASE: &str = "https://cinemana.shabakaty.com/api/android/";
 
 pub type Result<T> = std::result::Result<T, String>;
 
-pub fn compiled(pattern: &'static str) -> Arc<Regex> {
-    static PATTERNS: OnceLock<Mutex<HashMap<&'static str, Arc<Regex>>>> = OnceLock::new();
-    let mut patterns = PATTERNS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    patterns
-        .entry(pattern)
-        .or_insert_with(|| Arc::new(Regex::new(pattern).expect("Fixed regex pattern")))
-        .clone()
+fn subtitle_path_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^/vascin-translation-files/[A-Za-z0-9_-]+\.vtt$").expect("Fixed regex")
+    })
+}
+
+fn cinemana_list_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(latestSeries|latestMovies)/level/0/itemsPerPage/24/page/[0-9]{1,4}/$")
+            .expect("Fixed regex")
+    })
+}
+
+fn cinemana_id_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(allVideoInfo|videoSeason|transcoddedFiles)/id/[0-9]+$").expect("Fixed regex")
+    })
+}
+
+fn cinemana_search_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"^video/V/2/itemsPerPage/20/video_title_search/[^/?#]+/itemsPerPage/12/pageNumber/[0-9]{1,4}/level/0$",
+        )
+        .expect("Fixed regex")
+    })
+}
+
+fn hls_uri_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"URI="([^"]+)""#).expect("Fixed regex"))
 }
 
 pub fn allowed_authority(url: &Url) -> bool {
@@ -40,13 +64,15 @@ fn is_shabakaty_subdomain(host: &str) -> bool {
 }
 
 pub fn media_host(url: &Url) -> bool {
-    allowed_authority(url) && url.host_str().is_some_and(is_shabakaty_subdomain)
+    allowed_authority(url)
+        && url.host_str().is_some_and(is_shabakaty_subdomain)
+        && !url.path().to_ascii_lowercase().starts_with("/api/")
 }
 
 pub fn subtitle_host(url: &Url) -> bool {
     allowed_authority(url)
         && url.host_str().is_some_and(is_shabakaty_subdomain)
-        && compiled(r"^/vascin-translation-files/[A-Za-z0-9_-]+\.vtt$").is_match(url.path())
+        && subtitle_path_re().is_match(url.path())
 }
 
 pub fn safe_media(raw: &str) -> Option<Url> {
@@ -58,9 +84,12 @@ pub fn safe_subtitle(raw: &str) -> Option<Url> {
 }
 
 pub fn valid_cinemana_path(path: &str) -> bool {
-    let allowed = compiled(r"^(latestSeries|latestMovies)/level/0/itemsPerPage/24/page/[0-9]{1,4}/$").is_match(path)
-        || compiled(r"^(allVideoInfo|videoSeason|transcoddedFiles)/id/[0-9]+$").is_match(path)
-        || compiled(r"^video/V/2/itemsPerPage/20/video_title_search/[^/?#]+/itemsPerPage/12/pageNumber/[0-9]{1,4}/level/0$").is_match(path);
+    if path.to_ascii_lowercase().contains("%2f") {
+        return false;
+    }
+    let allowed = cinemana_list_re().is_match(path)
+        || cinemana_id_re().is_match(path)
+        || cinemana_search_re().is_match(path);
     allowed
         && Url::parse(&format!("{CINEMANA_BASE}{path}"))
             .map(|u| u.path() == format!("/api/android/{path}"))
@@ -85,6 +114,9 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
     let is_benchmark = o[0] == 198 && (o[1] == 18 || o[1] == 19);
+    let is_ietf_protocol = o[0] == 192 && o[1] == 0 && o[2] == 0;
+    let is_6to4_relay = o[0] == 192 && o[1] == 88 && o[2] == 99;
+    let is_reserved = o[0] >= 240;
     !ip.is_private()
         && !ip.is_loopback()
         && !ip.is_link_local()
@@ -94,6 +126,9 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
         && !ip.is_multicast()
         && !is_cgnat
         && !is_benchmark
+        && !is_ietf_protocol
+        && !is_6to4_relay
+        && !is_reserved
         && o[0] != 0
 }
 
@@ -104,13 +139,28 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
     let segs = ip.segments();
     let is_unique_local = (segs[0] & 0xfe00) == 0xfc00;
     let is_link_local = (segs[0] & 0xffc0) == 0xfe80;
+    let is_site_local = (segs[0] & 0xffc0) == 0xfec0;
     let is_documentation = segs[0] == 0x2001 && segs[1] == 0x0db8;
+    let is_teredo = segs[0] == 0x2001 && segs[1] == 0x0000;
+    let is_benchmark = segs[0] == 0x2001 && segs[1] == 0x0002 && segs[2] == 0x0000;
+    let is_6to4 = segs[0] == 0x2002;
+    let is_nat64 = (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0])
+        || (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001);
+    let is_discard = segs[0] == 0x0100 && segs[1..4] == [0, 0, 0];
+    let is_v4_compat = segs[0..6] == [0, 0, 0, 0, 0, 0] && !ip.is_loopback() && !ip.is_unspecified();
     !ip.is_loopback()
         && !ip.is_unspecified()
         && !ip.is_multicast()
         && !is_unique_local
         && !is_link_local
+        && !is_site_local
         && !is_documentation
+        && !is_teredo
+        && !is_benchmark
+        && !is_6to4
+        && !is_nat64
+        && !is_discard
+        && !is_v4_compat
 }
 
 pub fn encode_uri(text: &str) -> String {
@@ -127,14 +177,15 @@ pub fn rewrite_playlist(text: &str, base: &Url) -> Result<String> {
         }
         Ok(format!("/api/media?url={}", encode_uri(target.as_str())))
     };
-    let regex = compiled(r#"URI="([^"]+)""#);
+    let regex = hls_uri_re();
     text.lines()
         .map(|line| {
-            if line.trim().is_empty() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
                 return Ok(line.to_owned());
             }
-            if !line.starts_with('#') {
-                return proxy(line.trim());
+            if !trimmed.starts_with('#') {
+                return proxy(trimmed);
             }
             let mut out = String::new();
             let mut start = 0;

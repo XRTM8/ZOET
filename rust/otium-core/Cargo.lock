@@ -641,7 +641,6 @@ name = "otium-core"
 version = "4.0.2"
 dependencies = [
  "base64 0.22.1",
- "futures-util",
  "jni",
  "regex",
  "reqwest",
