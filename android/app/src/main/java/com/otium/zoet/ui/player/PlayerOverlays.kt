@@ -18,10 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
@@ -56,6 +57,8 @@ import com.otium.zoet.data.SubtitleTrack
 import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.components.tvFocusableItem
 import com.otium.zoet.ui.theme.ZoetSurface
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -68,8 +71,10 @@ fun BoxScope.PlayerTopBar(
     hasNextEpisode: Boolean,
     hasEpisodes: Boolean,
     hasMultipleQualities: Boolean,
+    sleepTimerMinutes: Int = 0,
     onBack: () -> Unit,
     onToggleAudioBoost: () -> Unit,
+    onCycleSleepTimer: () -> Unit = {},
     onToggleSubtitles: () -> Unit,
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
@@ -114,6 +119,12 @@ fun BoxScope.PlayerTopBar(
                 tint = if (audioBoostEnabled) MaterialTheme.colorScheme.primary else Color.White,
                 onClick = onToggleAudioBoost
             )
+            TvPlayerIconButton(
+                icon = Icons.Default.Bedtime,
+                contentDescription = "مؤقت النوم",
+                tint = if (sleepTimerMinutes > 0) MaterialTheme.colorScheme.primary else Color.White,
+                onClick = onCycleSleepTimer
+            )
             if (hasSubtitles) {
                 TvPlayerIconButton(
                     icon = if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
@@ -130,7 +141,7 @@ fun BoxScope.PlayerTopBar(
             }
             if (hasEpisodes) {
                 TvPlayerIconButton(
-                    icon = Icons.Default.List,
+                    icon = Icons.AutoMirrored.Filled.List,
                     contentDescription = "قائمة الحلقات",
                     onClick = onOpenEpisodesSheet
                 )
@@ -209,11 +220,25 @@ fun BoxScope.PlayerBottomBar(
             )
         }
 
+        val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+        val nowMs = System.currentTimeMillis()
+        val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+        val clockLabel = if (durationMs > 0L) {
+            "${clockFmt.format(Date(nowMs))}  •  ينتهي ${clockFmt.format(Date(nowMs + remainingMs))}"
+        } else {
+            clockFmt.format(Date(nowMs))
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = clockLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.72f)
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 TvPlayerIconButton(
                     icon = Icons.Default.Replay10,
@@ -235,6 +260,7 @@ fun BoxScope.PlayerBottomBar(
                     onClick = onForward
                 )
             }
+            Spacer(modifier = Modifier.widthIn(min = 90.dp))
         }
     }
 }
@@ -268,6 +294,7 @@ private fun TvPlayerIconButton(
 
 @Composable
 fun BoxScope.NextEpisodeOverlay(
+    countdownSeconds: Int? = null,
     onNext: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -293,7 +320,12 @@ fun BoxScope.NextEpisodeOverlay(
                 onClick = onNext,
                 modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp))
             ) {
-                Text("الحلقة التالية")
+                val label = if (countdownSeconds != null && countdownSeconds > 0) {
+                    "الحلقة التالية ($countdownSeconds)"
+                } else {
+                    "الحلقة التالية"
+                }
+                Text(label)
             }
         }
     }

@@ -122,6 +122,8 @@ fun PlayerScreen(
     var resizeModeIndex by remember { mutableIntStateOf(initialResizeMode.coerceIn(0, 2)) }
     var userChangedResize by remember { mutableStateOf(false) }
     var audioBoostEnabled by remember { mutableStateOf(false) }
+    var sleepTimerMinutes by remember { mutableIntStateOf(0) }
+    var nextCountdownSeconds by remember(streams, title) { mutableIntStateOf(10) }
     var playbackFailed by remember(streams) { mutableStateOf(false) }
     var appliedInitialSeek by remember(streams) { mutableStateOf(false) }
     var gestureHint by remember { mutableStateOf<String?>(null) }
@@ -191,6 +193,29 @@ fun PlayerScreen(
     LaunchedEffect(showErrorUi) {
         if (showErrorUi) {
             runCatching { retryFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(sleepTimerMinutes) {
+        if (sleepTimerMinutes > 0) {
+            delay(sleepTimerMinutes * 60_000L)
+            sleepTimerMinutes = 0
+            exoPlayer.pause()
+            currentOnSavePosition(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            gestureHint = "تم إيقاف التشغيل بمؤقت النوم"
+        }
+    }
+
+    LaunchedEffect(showNextOverlay, hasNextEpisode, nextOverlayDismissed) {
+        if (showNextOverlay && hasNextEpisode && !nextOverlayDismissed) {
+            nextCountdownSeconds = 10
+            while (nextCountdownSeconds > 0) {
+                delay(1000)
+                nextCountdownSeconds -= 1
+            }
+            if (showNextOverlay && !nextOverlayDismissed) {
+                currentOnNextEpisode()
+            }
         }
     }
 
@@ -479,10 +504,17 @@ fun PlayerScreen(
                 hasNextEpisode = hasNextEpisode,
                 hasEpisodes = episodes.isNotEmpty(),
                 hasMultipleQualities = streams.size > 1,
+                sleepTimerMinutes = sleepTimerMinutes,
                 onBack = onBack,
                 onToggleAudioBoost = {
                     audioBoostEnabled = !audioBoostEnabled
                     gestureHint = if (audioBoostEnabled) "تعزيز الصوت مفعل" else "الصوت القياسي"
+                },
+                onCycleSleepTimer = {
+                    val options = listOf(0, 15, 30, 60)
+                    val next = options[(options.indexOf(sleepTimerMinutes) + 1) % options.size]
+                    sleepTimerMinutes = next
+                    gestureHint = if (next == 0) "إلغاء مؤقت النوم" else "مؤقت النوم: $next دقيقة"
                 },
                 onToggleSubtitles = {
                     if (subtitles.size > 1) {
@@ -527,6 +559,7 @@ fun PlayerScreen(
 
         if (showNextOverlay && hasNextEpisode) {
             NextEpisodeOverlay(
+                countdownSeconds = nextCountdownSeconds,
                 onNext = currentOnNextEpisode,
                 onDismiss = {
                     nextOverlayDismissed = true

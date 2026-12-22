@@ -80,6 +80,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var quickActionItem by remember { mutableStateOf<Pair<CatalogueItem, Boolean>?>(null) }
     var selectedGenre by remember(state.kind) { mutableStateOf<String?>(null) }
+    var sortMode by remember(state.kind) { mutableStateOf("default") }
 
     val availableGenres = remember(state.items) {
         state.items.flatMap { it.genres }
@@ -88,9 +89,14 @@ fun HomeScreen(
             .distinct()
             .take(18)
     }
-    val displayedItems = remember(state.items, selectedGenre) {
-        if (selectedGenre == null) state.items
+    val displayedItems = remember(state.items, selectedGenre, sortMode) {
+        val filtered = if (selectedGenre == null) state.items
         else state.items.filter { it.genres.any { g -> g.equals(selectedGenre, ignoreCase = true) } }
+        when (sortMode) {
+            "rating" -> filtered.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+            "year" -> filtered.sortedByDescending { it.year.toIntOrNull() ?: 0 }
+            else -> filtered
+        }
     }
 
     val shouldLoadMore by remember(state.items.size, state.hasNext, state.isAppending) {
@@ -162,25 +168,45 @@ fun HomeScreen(
                 }
             }
 
-            if (availableGenres.isNotEmpty()) {
+            if (availableGenres.isNotEmpty() || state.items.isNotEmpty()) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     item {
+                        val sortLabel = when (sortMode) {
+                            "rating" -> "الأعلى تقييماً"
+                            "year" -> "الأحدث سنة"
+                            else -> "ترتيب: تلقائي"
+                        }
                         GenreChip(
-                            label = "الكل",
-                            selected = selectedGenre == null,
-                            onClick = { selectedGenre = null }
+                            label = sortLabel,
+                            selected = sortMode != "default",
+                            onClick = {
+                                sortMode = when (sortMode) {
+                                    "default" -> "rating"
+                                    "rating" -> "year"
+                                    else -> "default"
+                                }
+                            }
                         )
                     }
-                    items(availableGenres, key = { it }) { genre ->
-                        GenreChip(
-                            label = genre,
-                            selected = selectedGenre == genre,
-                            onClick = { selectedGenre = if (selectedGenre == genre) null else genre }
-                        )
+                    if (availableGenres.isNotEmpty()) {
+                        item {
+                            GenreChip(
+                                label = "الكل",
+                                selected = selectedGenre == null,
+                                onClick = { selectedGenre = null }
+                            )
+                        }
+                        items(availableGenres, key = { it }) { genre ->
+                            GenreChip(
+                                label = genre,
+                                selected = selectedGenre == genre,
+                                onClick = { selectedGenre = if (selectedGenre == genre) null else genre }
+                            )
+                        }
                     }
                 }
             }
