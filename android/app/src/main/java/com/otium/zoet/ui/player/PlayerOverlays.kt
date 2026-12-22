@@ -21,11 +21,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material3.Button
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.otium.zoet.data.EpisodeItem
 import com.otium.zoet.data.StreamSource
 import com.otium.zoet.data.SubtitleTrack
 import com.otium.zoet.ui.components.tvFocusRing
@@ -61,12 +64,16 @@ fun BoxScope.PlayerTopBar(
     audioBoostEnabled: Boolean,
     hasSubtitles: Boolean,
     subtitlesEnabled: Boolean,
+    hasPreviousEpisode: Boolean,
     hasNextEpisode: Boolean,
+    hasEpisodes: Boolean,
     hasMultipleQualities: Boolean,
     onBack: () -> Unit,
     onToggleAudioBoost: () -> Unit,
     onToggleSubtitles: () -> Unit,
+    onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
+    onOpenEpisodesSheet: () -> Unit,
     onCycleResize: () -> Unit,
     onOpenQualitySheet: () -> Unit
 ) {
@@ -112,6 +119,20 @@ fun BoxScope.PlayerTopBar(
                     icon = if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
                     contentDescription = "الترجمة",
                     onClick = onToggleSubtitles
+                )
+            }
+            if (hasPreviousEpisode) {
+                TvPlayerIconButton(
+                    icon = Icons.Default.SkipPrevious,
+                    contentDescription = "الحلقة السابقة",
+                    onClick = onPreviousEpisode
+                )
+            }
+            if (hasEpisodes) {
+                TvPlayerIconButton(
+                    icon = Icons.Default.List,
+                    contentDescription = "قائمة الحلقات",
+                    onClick = onOpenEpisodesSheet
                 )
             }
             if (hasNextEpisode) {
@@ -401,6 +422,92 @@ fun SubtitleSelectionSheet(
                             color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(14.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EpisodesSelectionSheet(
+    episodes: List<EpisodeItem>,
+    currentEpisodeNumber: Int,
+    episodeProgress: Map<String, Float> = emptyMap(),
+    onSelect: (EpisodeItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val selectedFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { selectedFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = ZoetSurface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 480.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("الحلقات", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(4.dp))
+                episodes.forEach { ep ->
+                    val isCurrent = ep.number == currentEpisodeNumber
+                    val rowMod = if (isCurrent) Modifier.focusRequester(selectedFocus) else Modifier
+                    val label = if (ep.title.isNotBlank()) ep.title else "الحلقة ${ep.number}"
+                    val pct = (episodeProgress[ep.url] ?: 0f).coerceIn(0f, 1f)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = rowMod
+                            .fillMaxWidth()
+                            .tvFocusableItem(
+                                shape = RoundedCornerShape(12.dp),
+                                focusedScale = 1.02f,
+                                onClick = { onSelect(ep) }
+                            )
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "م${ep.season} • $label",
+                                    color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (pct > 0.02f) {
+                                    Text(
+                                        text = "${(pct * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (pct > 0.02f) {
+                                LinearProgressIndicator(
+                                    progress = { pct },
+                                    color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                    trackColor = Color.White.copy(alpha = 0.18f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

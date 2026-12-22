@@ -192,4 +192,23 @@ class ZoetCoreTests {
         assertFalse(UpdateChecker.isTrustedDownloadUrl("https://notgithub.com/app.apk"))
         assertFalse(UpdateChecker.isTrustedDownloadUrl("https://github.com.evil.com/app.apk"))
     }
+
+    @Test
+    fun `catalogue parsing extracts distinct genres`() {
+        val raw = """
+            {
+              "page": 1,
+              "hasNext": false,
+              "series": [
+                {
+                  "url": "cinemana:77",
+                  "title": "مسلسل أكشن",
+                  "genres": ["أكشن", "دراما", "أكشن", " "]
+                }
+              ]
+            }
+        """.trimIndent()
+        val page = ZoetRepository().parseCataloguePage(raw, "series", 1)
+        assertEquals(listOf("أكشن", "دراما"), page.items[0].genres)
+    }
 }

@@ -110,7 +110,12 @@ class ZoetRepository {
                 kind = resolvedKind,
                 year = obj.str("year").orEmpty(),
                 rating = obj.str("rating")
-                    ?.takeIf { it != "0" && it != "0.0" }.orEmpty()
+                    ?.takeIf { it != "0" && it != "0.0" }.orEmpty(),
+                genres = obj["genres"].asArrayOrNull()
+                    ?.mapNotNull { it.asPrimitiveOrNull()?.contentOrNull?.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.distinct()
+                    .orEmpty()
             )
         }
 
