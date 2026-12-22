@@ -14,7 +14,8 @@ data class CatalogueItem(
     val kind: String = "series",
     val year: String = "",
     val rating: String = "",
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val edition: String = ""
 )
 
 @Serializable

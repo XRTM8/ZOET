@@ -115,7 +115,8 @@ class ZoetRepository {
                     ?.mapNotNull { it.asPrimitiveOrNull()?.contentOrNull?.trim() }
                     ?.filter { it.isNotEmpty() }
                     ?.distinct()
-                    .orEmpty()
+                    .orEmpty(),
+                edition = obj.str("edition").orEmpty()
             )
         }
 

@@ -106,7 +106,7 @@ fun ResumeWatchPill(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
-                        text = formatTime(entry.positionMs),
+                        text = "توقف عند ${formatTime(entry.positionMs)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

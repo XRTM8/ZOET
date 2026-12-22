@@ -82,8 +82,34 @@ fun SearchScreen(
     val gridState = rememberLazyGridState()
     var quickActionItem by remember { mutableStateOf<CatalogueItem?>(null) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
-    val categoryCounts = remember(suggestedItems) {
-        suggestedItems.flatMap { it.genres }
+    var extraCategoryPool by remember { mutableStateOf<List<CatalogueItem>>(emptyList()) }
+    var isLoadingCategory by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedCategory) {
+        if (selectedCategory != null && extraCategoryPool.isEmpty() && !isLoadingCategory) {
+            isLoadingCategory = true
+            val repo = com.otium.zoet.data.ZoetRepository()
+            val fetched = mutableListOf<CatalogueItem>()
+            for (kind in listOf("series", "movies")) {
+                for (page in 1..3) {
+                    val res = repo.fetchHome(kind, page).getOrNull() ?: break
+                    if (res.items.isEmpty()) break
+                    fetched.addAll(res.items)
+                    if (res.nextPage == null) break
+                }
+            }
+            if (fetched.isNotEmpty()) {
+                extraCategoryPool = fetched.distinctBy { it.url }
+            }
+            isLoadingCategory = false
+        }
+    }
+
+    val combinedPool = remember(suggestedItems, extraCategoryPool) {
+        (suggestedItems + extraCategoryPool).distinctBy { it.url }
+    }
+    val categoryCounts = remember(combinedPool) {
+        combinedPool.flatMap { it.genres }
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .groupingBy { it }
@@ -217,7 +243,7 @@ fun SearchScreen(
                 val browsingCategory = state.query.isBlank() && selectedCategory != null
                 val showBrowseHome = state.query.isBlank() && state.items.isEmpty() && !browsingCategory && suggestedItems.isNotEmpty()
                 val displayItems = when {
-                    browsingCategory -> suggestedItems.filter {
+                    browsingCategory -> combinedPool.filter {
                         it.genres.any { g -> g.equals(selectedCategory, ignoreCase = true) }
                     }
                     showBrowseHome -> suggestedItems.take(6)
@@ -245,7 +271,11 @@ fun SearchScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "الفئة: $selectedCategory (${displayItems.size})",
+                                    text = if (isLoadingCategory) {
+                                        "الفئة: $selectedCategory (${displayItems.size}) • جاري تحميل المزيد..."
+                                    } else {
+                                        "الفئة: $selectedCategory (${displayItems.size})"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color.White
