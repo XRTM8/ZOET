@@ -362,15 +362,19 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun prefetchPosters(urls: List<String>) {
         val app = getApplication<Application>()
+        val isTv = app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+        val count = if (isTv) 12 else 24
+        val width = if (isTv) 300 else 420
+        val height = if (isTv) 450 else 630
         val loader = app.imageLoader
         urls.asSequence()
             .filter { it.isNotBlank() }
-            .take(24)
+            .take(count)
             .forEach { url ->
                 loader.enqueue(
                     ImageRequest.Builder(app)
                         .data(url)
-                        .size(420, 630)
+                        .size(width, height)
                         .build()
                 )
             }

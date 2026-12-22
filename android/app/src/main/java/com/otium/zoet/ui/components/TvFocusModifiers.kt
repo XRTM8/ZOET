@@ -1,6 +1,7 @@
 package com.otium.zoet.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
@@ -34,14 +35,18 @@ fun Modifier.tvFocusableItem(
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
+        animationSpec = tween(durationMillis = 90),
         label = "tvFocusScale"
     )
-    val borderStroke = if (isFocused) {
-        BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
-    } else if (unfocusedBorderColor != Color.Transparent) {
-        BorderStroke(unfocusedBorderWidth, unfocusedBorderColor)
-    } else {
-        null
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val borderStroke = remember(isFocused, primaryColor, unfocusedBorderColor, unfocusedBorderWidth) {
+        if (isFocused) {
+            BorderStroke(2.5.dp, primaryColor)
+        } else if (unfocusedBorderColor != Color.Transparent) {
+            BorderStroke(unfocusedBorderWidth, unfocusedBorderColor)
+        } else {
+            null
+        }
     }
 
     this
@@ -72,14 +77,18 @@ fun Modifier.tvFocusRing(
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
+        animationSpec = tween(durationMillis = 90),
         label = "tvFocusRingScale"
     )
-    val borderStroke = if (isFocused) {
-        BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
-    } else if (unfocusedBorderColor != Color.Transparent) {
-        BorderStroke(unfocusedBorderWidth, unfocusedBorderColor)
-    } else {
-        null
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val borderStroke = remember(isFocused, primaryColor, unfocusedBorderColor, unfocusedBorderWidth) {
+        if (isFocused) {
+            BorderStroke(2.5.dp, primaryColor)
+        } else if (unfocusedBorderColor != Color.Transparent) {
+            BorderStroke(unfocusedBorderWidth, unfocusedBorderColor)
+        } else {
+            null
+        }
     }
 
     this

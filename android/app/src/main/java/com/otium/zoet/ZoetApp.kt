@@ -18,8 +18,8 @@ class ZoetApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 10
+            maxRequests = 12
+            maxRequestsPerHost = 6
         }
         val okHttp = OkHttpClient.Builder()
             .dispatcher(dispatcher)
@@ -42,16 +42,17 @@ class ZoetApp : Application(), ImageLoaderFactory {
             .okHttpClient(okHttp)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.15)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("poster_cache"))
-                    .maxSizeBytes(256L * 1024L * 1024L)
+                    .maxSizeBytes(128L * 1024L * 1024L)
                     .build()
             }
             .allowHardware(true)
+            .crossfade(false)
             .respectCacheHeaders(false)
             .build()
     }

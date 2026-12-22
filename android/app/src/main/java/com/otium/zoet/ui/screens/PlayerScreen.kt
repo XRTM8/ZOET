@@ -224,9 +224,9 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(exoPlayer, hasNextEpisode, nextOverlayDismissed) {
+    LaunchedEffect(exoPlayer, hasNextEpisode, nextOverlayDismissed, isPlayingState, controlsVisible) {
         while (true) {
-            if (exoPlayer.playbackState != Player.STATE_IDLE) {
+            if (exoPlayer.playbackState != Player.STATE_IDLE && (isPlayingState || controlsVisible)) {
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 durationMs = dur
@@ -234,10 +234,10 @@ fun PlayerScreen(
                 isPlayingState = exoPlayer.isPlaying
                 showNextOverlay = hasNextEpisode && !nextOverlayDismissed &&
                     dur > 30_000L && pos > 0L && (dur - pos) <= 15_000L
-            } else {
+            } else if (exoPlayer.playbackState == Player.STATE_IDLE) {
                 showNextOverlay = false
             }
-            delay(500)
+            delay(1000)
         }
     }
 
