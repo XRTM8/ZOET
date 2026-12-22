@@ -21,8 +21,8 @@ android {
         applicationId = "com.krmzi.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 53
-        versionName = "4.2.2"
+        versionCode = 54
+        versionName = "4.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")

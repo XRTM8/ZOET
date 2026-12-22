@@ -2,6 +2,7 @@ package com.otium.zoet.ui.components
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,7 @@ import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -128,20 +130,21 @@ fun SettingsSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            color = ZoetSurface,
+            color = Color(0xFF0B0B0B),
             shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, Color(0xFF262626)),
             modifier = Modifier
-                .widthIn(max = 560.dp)
-                .fillMaxWidth(0.92f)
-                .heightIn(max = 620.dp)
-                .padding(16.dp)
+                .widthIn(max = 680.dp)
+                .fillMaxWidth(0.90f)
+                .heightIn(max = 580.dp)
+                .padding(12.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
             Text("الإعدادات", style = MaterialTheme.typography.titleMedium)
 
@@ -408,7 +411,7 @@ private fun SettingsRow(
                 focusedScale = 1.01f,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

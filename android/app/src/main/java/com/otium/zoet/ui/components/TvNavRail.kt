@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,7 +60,7 @@ fun TvNavRail(
         modifier = modifier
             .fillMaxHeight()
             .width(168.dp)
-            .background(ZoetSurface)
+            .background(Color(0xFF080808))
             .padding(horizontal = 14.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {

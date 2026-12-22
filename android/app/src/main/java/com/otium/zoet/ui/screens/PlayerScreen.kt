@@ -439,7 +439,12 @@ fun PlayerScreen(
                         useController = false
                         isFocusable = false
                         isFocusableInTouchMode = false
-                        SubtitleController.configureSubtitleView(subtitleView, isTv = true, resizeModeIndex = resizeModeIndex)
+                        SubtitleController.configureSubtitleView(
+                            subtitleView,
+                            isTv = true,
+                            resizeModeIndex = resizeModeIndex,
+                            controlsVisible = controlsVisible
+                        )
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -450,7 +455,11 @@ fun PlayerScreen(
                     view.resizeMode = resizeModes[resizeModeIndex]
                     runCatching {
                         view.subtitleView?.setBottomPaddingFraction(
-                            SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = resizeModeIndex)
+                            SubtitleController.bottomPaddingFraction(
+                                isTv = true,
+                                resizeModeIndex = resizeModeIndex,
+                                controlsVisible = controlsVisible
+                            )
                         )
                     }
                 },

@@ -270,7 +270,7 @@ private fun TvPlayerIconButton(
     icon: ImageVector,
     contentDescription: String,
     tint: Color = Color.White,
-    containerColor: Color = Color.Black.copy(alpha = 0.52f),
+    containerColor: Color = Color.Black.copy(alpha = 0.68f),
     sizeDp: Int = 42,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -283,6 +283,7 @@ private fun TvPlayerIconButton(
             .tvFocusableItem(
                 shape = CircleShape,
                 focusedScale = 1.12f,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
                 onClick = onClick
             )
     ) {
