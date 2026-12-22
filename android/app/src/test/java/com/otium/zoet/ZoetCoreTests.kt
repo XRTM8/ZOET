@@ -3,6 +3,8 @@ package com.otium.zoet
 import com.otium.zoet.data.CrashLog
 import com.otium.zoet.data.UpdateChecker
 import com.otium.zoet.data.ZoetRepository
+import com.otium.zoet.ui.player.PlaybackRecovery
+import com.otium.zoet.ui.player.SubtitleController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -210,5 +212,30 @@ class ZoetCoreTests {
         """.trimIndent()
         val page = ZoetRepository().parseCataloguePage(raw, "series", 1)
         assertEquals(listOf("أكشن", "دراما"), page.items[0].genres)
+    }
+
+    @Test
+    fun `playback recovery iterates untried streams without repeats`() {
+        val (tried1, next1) = PlaybackRecovery.nextFallbackIndex(3, emptySet(), 0)
+        assertEquals(setOf(0), tried1)
+        assertEquals(1, next1)
+
+        val (tried2, next2) = PlaybackRecovery.nextFallbackIndex(3, tried1, 1)
+        assertEquals(setOf(0, 1), tried2)
+        assertEquals(2, next2)
+
+        val (tried3, next3) = PlaybackRecovery.nextFallbackIndex(3, tried2, 2)
+        assertEquals(setOf(0, 1, 2), tried3)
+        assertEquals(null, next3)
+    }
+
+    @Test
+    fun `subtitle controller uses safer bottom margin in zoom mode and tv`() {
+        assertTrue(SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = 1) >
+            SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = 0))
+        assertTrue(SubtitleController.bottomPaddingFraction(isTv = false, resizeModeIndex = 1) >
+            SubtitleController.bottomPaddingFraction(isTv = false, resizeModeIndex = 0))
+        assertTrue(SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = 0) >
+            SubtitleController.bottomPaddingFraction(isTv = false, resizeModeIndex = 0))
     }
 }

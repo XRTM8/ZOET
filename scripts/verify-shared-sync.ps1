@@ -11,7 +11,9 @@ $sharedFiles = @(
     "data\ZoetDatabase.kt",
     "data\LocalStore.kt",
     "data\CrashLog.kt",
-    "ui\ZoetViewModel.kt"
+    "ui\ZoetViewModel.kt",
+    "ui\player\SubtitleController.kt",
+    "ui\player\PlaybackRecovery.kt"
 )
 
 $drifted = @()

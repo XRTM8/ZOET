@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -45,14 +44,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.otium.zoet.data.EpisodeItem
 import com.otium.zoet.data.StreamSource
@@ -61,10 +57,12 @@ import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.player.EpisodesSelectionSheet
 import com.otium.zoet.ui.player.ExoPlayerFactory
 import com.otium.zoet.ui.player.NextEpisodeOverlay
+import com.otium.zoet.ui.player.PlaybackRecovery
 import com.otium.zoet.ui.player.PlayerBottomBar
 import com.otium.zoet.ui.player.PlayerSystemUi
 import com.otium.zoet.ui.player.PlayerTopBar
 import com.otium.zoet.ui.player.QualitySelectionSheet
+import com.otium.zoet.ui.player.SubtitleController
 import com.otium.zoet.ui.player.SubtitleSelectionSheet
 import kotlinx.coroutines.delay
 
@@ -252,31 +250,8 @@ fun PlayerScreen(
         }
     }
 
-    fun applySubtitleSelection(index: Int) {
-        val builder = exoPlayer.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-        if (index < 0 || index >= subtitles.size) {
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        } else {
-            val target = subtitles[index]
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            val textGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-            val matchedGroup = textGroups.firstOrNull { group ->
-                val fmt = group.getTrackFormat(0)
-                (target.label.isNotBlank() && fmt.label.equals(target.label, ignoreCase = true)) ||
-                    (target.lang.isNotBlank() && fmt.language.equals(target.lang, ignoreCase = true))
-            } ?: textGroups.getOrNull(index)
-            if (matchedGroup != null) {
-                builder.setOverrideForType(TrackSelectionOverride(matchedGroup.mediaTrackGroup, 0))
-            } else if (target.lang.isNotBlank()) {
-                builder.setPreferredTextLanguage(target.lang)
-            }
-        }
-        exoPlayer.trackSelectionParameters = builder.build()
-    }
-
     LaunchedEffect(selectedSubtitleIndex, subtitles) {
-        applySubtitleSelection(selectedSubtitleIndex)
+        SubtitleController.applySelection(exoPlayer, subtitles, selectedSubtitleIndex)
     }
 
     DisposableEffect(exoPlayer, hasNextEpisode, streams, subtitles) {
@@ -287,7 +262,7 @@ fun PlayerScreen(
 
             override fun onTracksChanged(tracks: Tracks) {
                 if (subtitles.isNotEmpty() && selectedSubtitleIndex >= 0) {
-                    applySubtitleSelection(selectedSubtitleIndex)
+                    SubtitleController.applySelection(exoPlayer, subtitles, selectedSubtitleIndex)
                 }
             }
 
@@ -305,9 +280,12 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val updatedTried = triedIndices + selectedIndex
+                val (updatedTried, nextIndex) = PlaybackRecovery.nextFallbackIndex(
+                    streamCount = streams.size,
+                    triedIndices = triedIndices,
+                    currentIndex = selectedIndex
+                )
                 triedIndices = updatedTried
-                val nextIndex = streams.indices.firstOrNull { it !in updatedTried }
                 if (nextIndex != null) {
                     selectedIndex = nextIndex
                     gestureHint = "تبديل تلقائي إلى ${streams[nextIndex].label}"
@@ -334,7 +312,7 @@ fun PlayerScreen(
         val subConfigs = subtitles.mapIndexedNotNull { idx, sub ->
             if (!sub.url.startsWith("http", ignoreCase = true)) return@mapIndexedNotNull null
             val builder = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                .setMimeType(subtitleMimeType(sub.url))
+                .setMimeType(SubtitleController.mimeType(sub.url))
                 .setLanguage(sub.lang)
                 .setLabel(sub.label)
             if (idx == 0) builder.setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
@@ -457,24 +435,7 @@ fun PlayerScreen(
                         useController = false
                         isFocusable = false
                         isFocusableInTouchMode = false
-                        runCatching {
-                            subtitleView?.apply {
-                                setApplyEmbeddedStyles(false)
-                                setApplyEmbeddedFontSizes(false)
-                                setFractionalTextSize(0.055f)
-                                setBottomPaddingFraction(if (resizeModeIndex == 1) 0.14f else 0.11f)
-                                setStyle(
-                                    CaptionStyleCompat(
-                                        Color.White.toArgb(),
-                                        Color.Transparent.toArgb(),
-                                        Color.Transparent.toArgb(),
-                                        CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                                        Color.Black.toArgb(),
-                                        null
-                                    )
-                                )
-                            }
-                        }
+                        SubtitleController.configureSubtitleView(subtitleView, isTv = true, resizeModeIndex = resizeModeIndex)
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -484,7 +445,9 @@ fun PlayerScreen(
                 update = { view ->
                     view.resizeMode = resizeModes[resizeModeIndex]
                     runCatching {
-                        view.subtitleView?.setBottomPaddingFraction(if (resizeModeIndex == 1) 0.14f else 0.11f)
+                        view.subtitleView?.setBottomPaddingFraction(
+                            SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = resizeModeIndex)
+                        )
                     }
                 },
                 onRelease = { view ->
@@ -651,15 +614,5 @@ fun PlayerScreen(
             },
             onDismiss = { showEpisodesSheet = false }
         )
-    }
-}
-
-private fun subtitleMimeType(url: String): String {
-    val clean = url.substringBefore('?').lowercase()
-    return when {
-        clean.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
-        clean.endsWith(".ass") || clean.endsWith(".ssa") -> MimeTypes.TEXT_SSA
-        clean.endsWith(".ttml") || clean.endsWith(".dfxp") -> MimeTypes.APPLICATION_TTML
-        else -> MimeTypes.TEXT_VTT
     }
 }
