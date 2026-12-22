@@ -47,6 +47,7 @@ data class SearchUiState(
 data class DetailUiState(
     val item: CatalogueItem? = null,
     val detail: DetailData? = null,
+    val similar: List<CatalogueItem> = emptyList(),
     val isLoading: Boolean = false,
     val error: String? = null
 )
@@ -282,6 +283,13 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         error = null
                     )
+                    repo.fetchSimilar(item.url, item.kind)
+                        .onSuccess { similarItems ->
+                            val current = _detailState.value
+                            if (current.item?.url == item.url) {
+                                _detailState.value = current.copy(similar = similarItems)
+                            }
+                        }
                 }
                 .onFailure { err ->
                     val cached = offlineCache.loadDetail(item.url)
@@ -408,6 +416,16 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun exportBackupJson(): String = store.exportBackupJson()
 
     suspend fun importBackupJson(raw: String): Boolean = store.importBackupJson(raw)
+
+    private var lastPrefetchedEpisodeUrl: String = ""
+
+    fun prefetchNextEpisode(episodeUrl: String) {
+        if (episodeUrl.isBlank() || episodeUrl == lastPrefetchedEpisodeUrl) return
+        lastPrefetchedEpisodeUrl = episodeUrl
+        viewModelScope.launch {
+            runCatching { repo.fetchEpisodeMedia(episodeUrl) }
+        }
+    }
 
     private fun prefetchPosters(urls: List<String>) {
         val app = getApplication<Application>()

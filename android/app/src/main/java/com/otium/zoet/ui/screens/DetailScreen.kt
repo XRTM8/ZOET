@@ -77,7 +77,8 @@ fun DetailScreen(
     onRetry: () -> Unit = {},
     onToggleFavourite: (CatalogueItem) -> Unit,
     onPlayMovie: (CatalogueItem) -> Unit,
-    onPlayEpisode: (CatalogueItem, EpisodeItem) -> Unit
+    onPlayEpisode: (CatalogueItem, EpisodeItem) -> Unit,
+    onSelectSimilar: (CatalogueItem) -> Unit = {}
 ) {
     val item = state.item ?: return
     val haptic = LocalHapticFeedback.current
@@ -323,6 +324,51 @@ fun DetailScreen(
                                 isCurrent = ep.number == lastWatchedEpisode,
                                 onClick = { onPlayEpisode(item, ep) }
                             )
+                        }
+                    }
+
+                    if (state.similar.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "أعمال مشابهة",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        item {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(state.similar, key = { it.url }) { sim ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(120.dp)
+                                            .tvFocusRing(shape = RoundedCornerShape(10.dp), focusedScale = 1.04f)
+                                            .clickable { onSelectSimilar(sim) }
+                                    ) {
+                                        AsyncImage(
+                                            model = sim.poster,
+                                            contentDescription = sim.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(2f / 3f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(ZoetSurface)
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = sim.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

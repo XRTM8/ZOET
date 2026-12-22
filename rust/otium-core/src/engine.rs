@@ -111,15 +111,17 @@ impl Engine {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
         }
-        if let Some(entry) = self
-            .cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .filter(|e| e.expires > Instant::now())
-        {
-            return Ok(entry.data.clone());
-        }
+        let stale_fallback = {
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = cache.get(&key) {
+                if entry.expires > Instant::now() {
+                    return Ok(entry.data.clone());
+                }
+                Some(entry.data.clone())
+            } else {
+                None
+            }
+        };
         let flight = self
             .flights
             .lock()
@@ -185,6 +187,19 @@ impl Engine {
                     expires: Instant::now() + Duration::from_secs(ttl),
                 },
             );
+        }
+        if result.is_err() {
+            let allow_stale = key.starts_with("home:")
+                || key.starts_with("series:")
+                || key.starts_with("movies:")
+                || key.starts_with("search:")
+                || key.starts_with("similar:");
+            if allow_stale {
+                if let Some(stale) = stale_fallback {
+                    *guard = Some(Ok(stale.clone()));
+                    return Ok(stale);
+                }
+            }
         }
         *guard = Some(result.clone());
         result
@@ -274,14 +289,35 @@ impl Engine {
 
     async fn json_get(&self, path: &str, timeout: u64) -> Result<Value> {
         let url = cinemana_url(path).ok_or("Invalid provider route")?;
-        let text = tokio::time::timeout(Duration::from_secs(timeout), async {
-            let response = self.fetch(url, timeout, cinemana_host, None).await?;
-            let bytes = limited_body(response, MAX_TEXT).await?;
-            String::from_utf8(bytes).map_err(|_| "Invalid provider encoding".to_owned())
-        })
-        .await
-        .map_err(|_| "Provider timeout".to_owned())??;
-        serde_json::from_str(&text).map_err(|_| "Invalid provider response".into())
+        let mut last_err = String::new();
+        for attempt in 0..=2 {
+            let res = tokio::time::timeout(Duration::from_secs(timeout), async {
+                let response = self.fetch(url.clone(), timeout, cinemana_host, None).await?;
+                let bytes = limited_body(response, MAX_TEXT).await?;
+                String::from_utf8(bytes).map_err(|_| "Invalid provider encoding".to_owned())
+            })
+            .await
+            .map_err(|_| "Provider timeout".to_owned())
+            .and_then(|inner| inner);
+            match res {
+                Ok(text) => {
+                    return serde_json::from_str(&text)
+                        .map_err(|_| "Invalid provider response".into());
+                }
+                Err(err) => {
+                    let retryable = err == "Provider timeout"
+                        || err == "Provider unavailable"
+                        || err.starts_with("Provider HTTP 5");
+                    last_err = err;
+                    if !retryable || attempt == 2 {
+                        break;
+                    }
+                    let backoff_ms = 250 * (1u64 << attempt);
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                }
+            }
+        }
+        Err(last_err)
     }
 
     pub async fn request(&self, full_url: &str) -> ApiResponse {
@@ -314,6 +350,7 @@ impl Engine {
             "/api/search" => (300, format!("search:{page}:{}", get("q").trim())),
             "/api/series/detail" => (600, format!("series:{}", get("url"))),
             "/api/episode/detail" => (45, format!("episode:{}", get("url"))),
+            "/api/similar" => (600, format!("similar:{}", get("url"))),
             "/api/cinemana" => {
                 let cpath = get("path");
                 if !valid_cinemana_path(cpath) {
@@ -330,7 +367,9 @@ impl Engine {
             _ => return ApiResponse::error(404, "Unknown endpoint"),
         };
 
-        if path.ends_with("/detail") && cinemana::parse_id(get("url")).is_none() {
+        if (path.ends_with("/detail") || path == "/api/similar")
+            && cinemana::parse_id(get("url")).is_none()
+        {
             return ApiResponse::error(400, "Invalid provider URL");
         }
 
@@ -412,6 +451,17 @@ impl Engine {
                         self.json_get(&files_path, 10),
                     )?;
                     cinemana::normalize_episode_detail(&info, &files_data)
+                }
+                "/api/similar" => {
+                    let id = cinemana::parse_id(get("url")).ok_or("Invalid Cinemana ID")?;
+                    let sim_path = format!("relatedVideos/id/{id}");
+                    let data = self.json_get(&sim_path, 10).await?;
+                    let items: Vec<Value> =
+                        cinemana::rows(&data).iter().map(cinemana::card).collect();
+                    Ok(json!({
+                        "results": items,
+                        "isSuccess": true
+                    }))
                 }
                 "/api/cinemana" => {
                     self.json_get(get("path"), 10)

@@ -228,6 +228,34 @@ pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
     result
 }
 
+fn stream_quality_rank(quality: &str) -> u32 {
+    let lower = quality.to_ascii_lowercase();
+    if lower.contains("4k") || lower.contains("uhd") || lower.contains("2160") {
+        return 2160;
+    }
+    if lower.contains("2k") || lower.contains("qhd") || lower.contains("1440") {
+        return 1440;
+    }
+    if lower.contains("fhd") || lower.contains("1080") {
+        return 1080;
+    }
+    if lower.contains("720") {
+        return 720;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_digit())
+        .find_map(|s| s.parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+fn subtitle_lang_rank(lang: &str) -> u8 {
+    match lang.to_ascii_lowercase().as_str() {
+        "ar" | "ara" => 0,
+        "en" | "eng" => 1,
+        _ => 2,
+    }
+}
+
 pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Value, String> {
     if !info.is_object() || text(info, "nb").is_empty() {
         return Err("بيانات العمل غير متاحة".to_owned());
@@ -245,13 +273,15 @@ pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Valu
     if is_movie {
         result["seriesUrl"] = json!("");
     }
-    let streams: Vec<Value> = rows(files_data)
+    let mut seen_streams = std::collections::HashSet::new();
+    let mut streams: Vec<Value> = rows(files_data)
         .iter()
         .filter_map(|file| {
             let container = text(file, "container").to_lowercase();
             let url = text(file, "videoUrl");
             if crate::security::safe_media(&url).is_none()
                 || !["mp4", "m3u8", "hls"].contains(&container.as_str())
+                || !seen_streams.insert(url.clone())
             {
                 return None;
             }
@@ -267,15 +297,20 @@ pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Valu
             Some(stream)
         })
         .collect();
+    streams.sort_by(|a, b| {
+        stream_quality_rank(&text(b, "quality")).cmp(&stream_quality_rank(&text(a, "quality")))
+    });
     if streams.is_empty() {
         return Err("روابط سينمانا غير متاحة على شبكتك".to_owned());
     }
-    let subtitles: Vec<Value> = rows(&info["translations"])
+    let mut seen_subs = std::collections::HashSet::new();
+    let mut subtitles: Vec<Value> = rows(&info["translations"])
         .iter()
         .filter_map(|track| {
             let url = text(track, "file");
             if text(track, "extention").to_lowercase() != "vtt"
                 || crate::security::safe_subtitle(&url).is_none()
+                || !seen_subs.insert(url.clone())
             {
                 return None;
             }
@@ -288,6 +323,7 @@ pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Valu
             Some(json!({ "url": url, "lang": lang, "label": label }))
         })
         .collect();
+    subtitles.sort_by_key(|sub| subtitle_lang_rank(&text(sub, "lang")));
     result["directStreams"] = json!(streams);
     result["servers"] = json!([]);
     result["subtitles"] = json!(subtitles);

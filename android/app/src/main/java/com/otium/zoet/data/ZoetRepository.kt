@@ -76,6 +76,12 @@ class ZoetRepository {
         )
     }
 
+    suspend fun fetchSimilar(url: String, defaultKind: String = "series"): Result<List<CatalogueItem>> = safeNetworkCall {
+        val encoded = encodeParam(url)
+        val raw = RustApi.request("/api/similar?url=$encoded")
+        parseCataloguePage(raw, defaultKind, 1).items
+    }
+
     internal fun parseCataloguePage(raw: String, defaultKind: String, requestedPage: Int): CataloguePage {
         val root = json.parseToJsonElement(raw).asObjectOrNull()
             ?: error("استجابة غير صالحة من المصدر")
@@ -203,7 +209,7 @@ class ZoetRepository {
                 kind = obj.str("type") ?: "mp4",
                 server = obj.str("provider") ?: "cinemana"
             )
-        }.sortedByDescending { src -> qualityRank(src.label) }
+        }.distinctBy { it.url }.sortedByDescending { src -> qualityRank(src.label) }
     }
 
     private fun extractSubtitles(root: JsonObject): List<SubtitleTrack> {
@@ -217,6 +223,12 @@ class ZoetRepository {
                 lang = obj.str("lang") ?: "ar",
                 label = obj.str("label") ?: "العربية"
             )
+        }.distinctBy { it.url }.sortedBy { sub ->
+            when (sub.lang.lowercase()) {
+                "ar", "ara" -> 0
+                "en", "eng" -> 1
+                else -> 2
+            }
         }
     }
 

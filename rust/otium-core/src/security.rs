@@ -29,7 +29,8 @@ fn cinemana_list_re() -> &'static Regex {
 fn cinemana_id_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(allVideoInfo|videoSeason|transcoddedFiles)/id/[0-9]+$").expect("Fixed regex")
+        Regex::new(r"^(allVideoInfo|videoSeason|transcoddedFiles|relatedVideos)/id/[0-9]+$")
+            .expect("Fixed regex")
     })
 }
 

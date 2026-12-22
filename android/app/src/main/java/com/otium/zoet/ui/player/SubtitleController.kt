@@ -54,10 +54,17 @@ object SubtitleController {
         resizeModeIndex: Int,
         sizePreset: Int = 1,
         positionPreset: Int = 0,
-        controlsVisible: Boolean = false
+        controlsVisible: Boolean = false,
+        textColor: Color = Color.White,
+        backgroundAlpha: Float = 0f
     ) {
         view ?: return
         runCatching {
+            val bgColor = if (backgroundAlpha > 0f) {
+                Color.Black.copy(alpha = backgroundAlpha.coerceIn(0f, 0.9f)).toArgb()
+            } else {
+                Color.Transparent.toArgb()
+            }
             view.apply {
                 setApplyEmbeddedStyles(false)
                 setApplyEmbeddedFontSizes(false)
@@ -67,8 +74,8 @@ object SubtitleController {
                 )
                 setStyle(
                     CaptionStyleCompat(
-                        Color.White.toArgb(),
-                        Color.Transparent.toArgb(),
+                        textColor.toArgb(),
+                        bgColor,
                         Color.Transparent.toArgb(),
                         CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
                         Color.Black.toArgb(),
