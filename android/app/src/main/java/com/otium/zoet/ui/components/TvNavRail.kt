@@ -133,11 +133,11 @@ private fun TvRailItem(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val bgColor = when {
-        selected -> MaterialTheme.colorScheme.primary
+        selected -> Color(0xFF1E2026)
         isFocused -> ZoetSurfaceVariant
-        else -> ZoetSurface
+        else -> Color(0xFF080808)
     }
-    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val contentColor = if (selected || isFocused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
         color = bgColor,
@@ -148,7 +148,7 @@ private fun TvRailItem(
             .tvFocusableItem(
                 shape = RoundedCornerShape(14.dp),
                 focusedScale = 1.02f,
-                unfocusedBorderColor = if (selected) androidx.compose.ui.graphics.Color.Transparent
+                unfocusedBorderColor = if (selected) Color.White.copy(alpha = 0.85f)
                 else ZoetBorder.copy(alpha = 0.35f),
                 onClick = onClick
             )
