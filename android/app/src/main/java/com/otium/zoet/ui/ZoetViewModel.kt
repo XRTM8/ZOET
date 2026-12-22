@@ -81,6 +81,12 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
     val preferredResizeMode: StateFlow<Int> = store.preferredResizeMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    val subtitleSizePreset: StateFlow<Int> = store.subtitleSizePreset
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
+
+    val subtitlePositionPreset: StateFlow<Int> = store.subtitlePositionPreset
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val recentSearches: StateFlow<List<String>> = store.recentSearches
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -354,6 +360,14 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
 
     fun savePreferredResizeMode(mode: Int) {
         viewModelScope.launch { store.savePreferredResizeMode(mode) }
+    }
+
+    fun saveSubtitleSizePreset(preset: Int) {
+        viewModelScope.launch { store.saveSubtitleSizePreset(preset) }
+    }
+
+    fun saveSubtitlePositionPreset(preset: Int) {
+        viewModelScope.launch { store.saveSubtitlePositionPreset(preset) }
     }
 
     suspend fun exportBackupJson(): String = store.exportBackupJson()

@@ -237,5 +237,9 @@ class ZoetCoreTests {
             SubtitleController.bottomPaddingFraction(isTv = false, resizeModeIndex = 0))
         assertTrue(SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = 0) >
             SubtitleController.bottomPaddingFraction(isTv = false, resizeModeIndex = 0))
+        assertTrue(SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = 0, positionPreset = 1) >
+            SubtitleController.bottomPaddingFraction(isTv = true, resizeModeIndex = 0, positionPreset = 0))
+        assertTrue(SubtitleController.textSizeFraction(2) > SubtitleController.textSizeFraction(1))
+        assertTrue(SubtitleController.textSizeFraction(1) > SubtitleController.textSizeFraction(0))
     }
 }

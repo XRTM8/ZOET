@@ -36,6 +36,8 @@ class LocalStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val preferredQualityKey = stringPreferencesKey("preferred_quality_v1")
     private val preferredResizeModeKey = intPreferencesKey("preferred_resize_mode_v1")
+    private val subtitleSizeKey = intPreferencesKey("subtitle_size_v1")
+    private val subtitlePositionKey = intPreferencesKey("subtitle_position_v1")
     private val recentSearchesKey = stringPreferencesKey("recent_searches_v1")
 
     private val _favourites = MutableStateFlow<List<CatalogueItem>>(emptyList())
@@ -63,6 +65,14 @@ class LocalStore(private val context: Context) {
 
     val preferredResizeMode: Flow<Int> = context.dataStore.data.map { prefs ->
         (prefs[preferredResizeModeKey] ?: 0).coerceIn(0, 2)
+    }
+
+    val subtitleSizePreset: Flow<Int> = context.dataStore.data.map { prefs ->
+        (prefs[subtitleSizeKey] ?: 1).coerceIn(0, 2)
+    }
+
+    val subtitlePositionPreset: Flow<Int> = context.dataStore.data.map { prefs ->
+        (prefs[subtitlePositionKey] ?: 0).coerceIn(0, 1)
     }
 
     val recentSearches: Flow<List<String>> = context.dataStore.data.map { prefs ->
@@ -115,6 +125,18 @@ class LocalStore(private val context: Context) {
     suspend fun savePreferredResizeMode(mode: Int) {
         context.dataStore.edit { prefs ->
             prefs[preferredResizeModeKey] = mode.coerceIn(0, 2)
+        }
+    }
+
+    suspend fun saveSubtitleSizePreset(preset: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[subtitleSizeKey] = preset.coerceIn(0, 2)
+        }
+    }
+
+    suspend fun saveSubtitlePositionPreset(preset: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[subtitlePositionKey] = preset.coerceIn(0, 1)
         }
     }
 

@@ -522,7 +522,7 @@ fun EpisodesSelectionSheet(
                                 )
                                 if (pct > 0.02f) {
                                     Text(
-                                        text = "${(pct * 100).toInt()}%",
+                                        text = if (pct >= 0.95f) "✓" else "${(pct * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isCurrent) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                                         else MaterialTheme.colorScheme.onSurfaceVariant

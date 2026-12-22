@@ -23,24 +23,37 @@ object SubtitleController {
         }
     }
 
-    fun bottomPaddingFraction(isTv: Boolean, resizeModeIndex: Int): Float {
-        return when {
+    fun textSizeFraction(sizePreset: Int): Float = when (sizePreset) {
+        0 -> 0.045f
+        2 -> 0.068f
+        else -> 0.055f
+    }
+
+    fun bottomPaddingFraction(isTv: Boolean, resizeModeIndex: Int, positionPreset: Int = 0): Float {
+        val base = when {
             isTv && resizeModeIndex == 1 -> 0.14f
             isTv -> 0.11f
             resizeModeIndex == 1 -> 0.12f
             else -> 0.09f
         }
+        return if (positionPreset == 1) (base + 0.04f).coerceAtMost(0.22f) else base
     }
 
     @OptIn(UnstableApi::class)
-    fun configureSubtitleView(view: SubtitleView?, isTv: Boolean, resizeModeIndex: Int) {
+    fun configureSubtitleView(
+        view: SubtitleView?,
+        isTv: Boolean,
+        resizeModeIndex: Int,
+        sizePreset: Int = 1,
+        positionPreset: Int = 0
+    ) {
         view ?: return
         runCatching {
             view.apply {
                 setApplyEmbeddedStyles(false)
                 setApplyEmbeddedFontSizes(false)
-                setFractionalTextSize(0.055f)
-                setBottomPaddingFraction(bottomPaddingFraction(isTv, resizeModeIndex))
+                setFractionalTextSize(textSizeFraction(sizePreset))
+                setBottomPaddingFraction(bottomPaddingFraction(isTv, resizeModeIndex, positionPreset))
                 setStyle(
                     CaptionStyleCompat(
                         Color.White.toArgb(),
