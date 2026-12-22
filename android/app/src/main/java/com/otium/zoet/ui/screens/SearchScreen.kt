@@ -271,15 +271,15 @@ fun SearchScreen(
                         }
                         items(categoryCounts, key = { "cat:${it.key}" }) { (genre, count) ->
                             Surface(
-                                color = Color(0xFF111111),
-                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF0D0D0D),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(66.dp)
+                                    .height(52.dp)
                                     .tvFocusableItem(
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         focusedScale = 1.03f,
-                                        unfocusedBorderColor = Color(0xFF262626),
+                                        unfocusedBorderColor = Color(0xFF242424),
                                         onClick = { selectedCategory = genre }
                                     )
                             ) {

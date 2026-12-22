@@ -40,11 +40,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -205,14 +215,42 @@ fun BoxScope.PlayerBottomBar(
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White
             )
-            LinearProgressIndicator(
-                progress = { progress },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.White.copy(alpha = 0.25f),
+            var barFocused by remember { mutableStateOf(false) }
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(4.dp)
-            )
+                    .height(24.dp)
+                    .onFocusChanged { barFocused = it.isFocused }
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionRight -> {
+                                onForward()
+                                true
+                            }
+                            Key.DirectionLeft -> {
+                                onRewind()
+                                true
+                            }
+                            Key.DirectionCenter, Key.Enter -> {
+                                onTogglePlayPause()
+                                true
+                            }
+                            else -> false
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = if (barFocused) Color.White else MaterialTheme.colorScheme.primary,
+                    trackColor = if (barFocused) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.25f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (barFocused) 8.dp else 4.dp)
+                )
+            }
             Text(
                 text = formatPlayerTime(durationMs),
                 style = MaterialTheme.typography.labelMedium,

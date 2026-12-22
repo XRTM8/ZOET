@@ -36,7 +36,7 @@ object SubtitleController {
         controlsVisible: Boolean = false
     ): Float {
         if (controlsVisible) {
-            return if (isTv) 0.24f else 0.20f
+            return if (isTv) 0.32f else 0.22f
         }
         val base = when {
             isTv && resizeModeIndex == 1 -> 0.13f

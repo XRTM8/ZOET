@@ -146,7 +146,7 @@ fun SettingsSheet(
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-            Text("الإعدادات", style = MaterialTheme.typography.titleMedium)
+            Text("الإعدادات", style = MaterialTheme.typography.titleMedium, color = Color.White)
 
             // Update card
             Surface(
