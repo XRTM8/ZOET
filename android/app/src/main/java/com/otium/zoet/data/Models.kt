@@ -1,7 +1,9 @@
 package com.otium.zoet.data
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 data class CatalogueItem(
     val id: String = "",
@@ -23,6 +25,7 @@ data class CataloguePage(
     val nextPage: Int? = null
 )
 
+@Immutable
 @Serializable
 data class EpisodeItem(
     val number: Int = 0,
@@ -32,6 +35,7 @@ data class EpisodeItem(
     val poster: String = ""
 )
 
+@Immutable
 @Serializable
 data class StreamSource(
     val label: String = "",
@@ -40,6 +44,7 @@ data class StreamSource(
     val server: String = ""
 )
 
+@Immutable
 @Serializable
 data class SubtitleTrack(
     val url: String = "",
@@ -67,6 +72,7 @@ data class DetailData(
     val subtitles: List<SubtitleTrack> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class HistoryEntry(
     val id: String,

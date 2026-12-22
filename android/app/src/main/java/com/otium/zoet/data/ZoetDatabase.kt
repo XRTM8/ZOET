@@ -130,6 +130,7 @@ class ZoetDatabase private constructor(context: Context) :
         } finally {
             db.endTransaction()
         }
+        runCatching { db.execSQL("PRAGMA optimize") }
     }
 
     private fun favouriteValues(item: CatalogueItem): ContentValues = ContentValues().apply {
@@ -181,6 +182,7 @@ class ZoetDatabase private constructor(context: Context) :
         } finally {
             db.endTransaction()
         }
+        runCatching { db.execSQL("PRAGMA optimize") }
     }
 
     private fun saveHistoryInternal(
@@ -236,6 +238,7 @@ class ZoetDatabase private constructor(context: Context) :
         } finally {
             db.endTransaction()
         }
+        runCatching { db.execSQL("PRAGMA optimize") }
     }
 
     fun removeHistory(url: String) {
@@ -252,6 +255,7 @@ class ZoetDatabase private constructor(context: Context) :
         } finally {
             db.endTransaction()
         }
+        runCatching { db.execSQL("PRAGMA optimize") }
     }
 
     fun getEpisodeProgress(): Map<String, Float> {

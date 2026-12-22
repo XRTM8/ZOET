@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.ExoPlayer
 @Composable
 fun PlayerSystemUi(
     exoPlayer: ExoPlayer,
+    keepScreenOn: Boolean = true,
     onSavePosition: (Long, Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -40,11 +41,24 @@ fun PlayerSystemUi(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    DisposableEffect(context, keepScreenOn) {
+        val activity = context as? Activity
+        runCatching {
+            activity?.window?.let { window ->
+                if (keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
+        onDispose {}
+    }
+
     DisposableEffect(exoPlayer) {
         val activity = context as? Activity
         runCatching {
             activity?.window?.let { window ->
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
