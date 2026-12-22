@@ -9,6 +9,8 @@ import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.data.DetailData
 import com.otium.zoet.data.HistoryEntry
 import com.otium.zoet.data.LocalStore
+import com.otium.zoet.data.NetworkMonitor
+import com.otium.zoet.data.OfflineCache
 import com.otium.zoet.data.StreamSource
 import com.otium.zoet.data.SubtitleTrack
 import com.otium.zoet.data.ZoetRepository
@@ -65,6 +67,10 @@ data class PlayerUiState(
 class ZoetViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = ZoetRepository()
     private val store = LocalStore(application)
+    private val offlineCache = OfflineCache(application)
+    private val networkMonitor = NetworkMonitor(application)
+
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
 
     val favourites: StateFlow<List<CatalogueItem>> = store.favourites
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -109,6 +115,16 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
     private val cachedHome = mutableMapOf<String, HomeUiState>()
 
     init {
+        val cachedSeries = offlineCache.loadHome("series")
+        if (cachedSeries.isNotEmpty()) {
+            val seed = HomeUiState(kind = "series", items = cachedSeries, page = 1, hasNext = true, isLoading = false)
+            cachedHome["series"] = seed
+            _homeState.value = seed
+        }
+        val cachedMovies = offlineCache.loadHome("movies")
+        if (cachedMovies.isNotEmpty()) {
+            cachedHome["movies"] = HomeUiState(kind = "movies", items = cachedMovies, page = 1, hasNext = true, isLoading = false)
+        }
         loadHome("series", reset = true)
         viewModelScope.launch {
             delay(1200)
@@ -174,14 +190,22 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     cachedHome[kind] = nextState
                     _homeState.value = nextState
+                    if (reset || targetPage == 1) {
+                        offlineCache.saveHome(kind, merged)
+                    }
                     prefetchPosters(pageData.items.map { it.poster })
                 }
                 .onFailure { err ->
-                    _homeState.value = _homeState.value.copy(
-                        isLoading = false,
-                        isAppending = false,
-                        error = err.message ?: "تعذر الاتصال بالمصدر"
-                    )
+                    val fallback = if (reset) offlineCache.loadHome(kind) else emptyList()
+                    _homeState.value = if (fallback.isNotEmpty() && _homeState.value.items.isEmpty()) {
+                        HomeUiState(kind = kind, items = fallback, page = 1, hasNext = false, isLoading = false)
+                    } else {
+                        _homeState.value.copy(
+                            isLoading = false,
+                            isAppending = false,
+                            error = err.message ?: "تعذر الاتصال بالمصدر"
+                        )
+                    }
                 }
         }
     }
@@ -251,6 +275,7 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
         detailJob = viewModelScope.launch {
             repo.fetchDetail(item.url, item.kind)
                 .onSuccess { detail ->
+                    offlineCache.saveDetail(item.url, detail)
                     _detailState.value = DetailUiState(
                         item = item,
                         detail = detail,
@@ -259,11 +284,21 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 .onFailure { err ->
-                    _detailState.value = DetailUiState(
-                        item = item,
-                        isLoading = false,
-                        error = err.message ?: "تعذر تحميل التفاصيل"
-                    )
+                    val cached = offlineCache.loadDetail(item.url)
+                    _detailState.value = if (cached != null) {
+                        DetailUiState(
+                            item = item,
+                            detail = cached,
+                            isLoading = false,
+                            error = null
+                        )
+                    } else {
+                        DetailUiState(
+                            item = item,
+                            isLoading = false,
+                            error = err.message ?: "تعذر تحميل التفاصيل"
+                        )
+                    }
                 }
         }
     }
@@ -392,5 +427,10 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                         .build()
                 )
             }
+    }
+
+    override fun onCleared() {
+        networkMonitor.release()
+        super.onCleared()
     }
 }

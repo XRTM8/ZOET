@@ -11,7 +11,10 @@ $sharedFiles = @(
     "data\ZoetDatabase.kt",
     "data\LocalStore.kt",
     "data\CrashLog.kt",
+    "data\NetworkMonitor.kt",
+    "data\OfflineCache.kt",
     "ui\ZoetViewModel.kt",
+    "ui\components\OfflineBanner.kt",
     "ui\player\SubtitleController.kt",
     "ui\player\PlaybackRecovery.kt"
 )
