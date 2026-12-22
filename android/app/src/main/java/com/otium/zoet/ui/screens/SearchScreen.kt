@@ -1,5 +1,6 @@
 package com.otium.zoet.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -34,7 +36,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import com.otium.zoet.ui.components.tvFocusableItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -75,6 +81,17 @@ fun SearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val gridState = rememberLazyGridState()
     var quickActionItem by remember { mutableStateOf<CatalogueItem?>(null) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    val categoryCounts = remember(suggestedItems) {
+        suggestedItems.flatMap { it.genres }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .take(12)
+    }
 
     val shouldLoadMore by remember(state.items.size, state.hasNext, state.isAppending) {
         derivedStateOf {
@@ -197,8 +214,15 @@ fun SearchScreen(
                 }
             }
             else -> {
-                val showSuggestions = state.query.isBlank() && state.items.isEmpty() && suggestedItems.isNotEmpty()
-                val displayItems = if (showSuggestions) suggestedItems.take(6) else state.items
+                val browsingCategory = state.query.isBlank() && selectedCategory != null
+                val showBrowseHome = state.query.isBlank() && state.items.isEmpty() && !browsingCategory && suggestedItems.isNotEmpty()
+                val displayItems = when {
+                    browsingCategory -> suggestedItems.filter {
+                        it.genres.any { g -> g.equals(selectedCategory, ignoreCase = true) }
+                    }
+                    showBrowseHome -> suggestedItems.take(6)
+                    else -> state.items
+                }
 
                 LazyVerticalGrid(
                     state = gridState,
@@ -213,7 +237,76 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (showSuggestions) {
+                    if (browsingCategory) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "الفئة: $selectedCategory (${displayItems.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { selectedCategory = null },
+                                    label = { Text("عرض كل الفئات") },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = FilterChipDefaults.filterChipColors(containerColor = ZoetSurfaceVariant),
+                                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(18.dp))
+                                )
+                            }
+                        }
+                    }
+                    if (showBrowseHome && categoryCounts.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "الفئات",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        items(categoryCounts, key = { "cat:${it.key}" }) { (genre, count) ->
+                            Surface(
+                                color = Color(0xFF111111),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(66.dp)
+                                    .tvFocusableItem(
+                                        shape = RoundedCornerShape(14.dp),
+                                        focusedScale = 1.03f,
+                                        unfocusedBorderColor = Color(0xFF262626),
+                                        onClick = { selectedCategory = genre }
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = genre,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "$count",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (showBrowseHome) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text(
                                 text = "مقترح لك",
@@ -222,7 +315,7 @@ fun SearchScreen(
                             )
                         }
                     }
-                    items(displayItems, key = { it.url }) { item ->
+                    items(displayItems, key = { it.url }, contentType = { "poster" }) { item ->
                         PosterCard(
                             item = item,
                             onClick = { onItemClick(item) },

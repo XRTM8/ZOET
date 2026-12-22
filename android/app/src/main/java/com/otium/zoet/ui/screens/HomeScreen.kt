@@ -79,25 +79,6 @@ fun HomeScreen(
 ) {
     val scope = rememberCoroutineScope()
     var quickActionItem by remember { mutableStateOf<Pair<CatalogueItem, Boolean>?>(null) }
-    var selectedGenre by remember(state.kind) { mutableStateOf<String?>(null) }
-    var sortMode by remember(state.kind) { mutableStateOf("default") }
-
-    val availableGenres = remember(state.items) {
-        state.items.flatMap { it.genres }
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .take(18)
-    }
-    val displayedItems = remember(state.items, selectedGenre, sortMode) {
-        val filtered = if (selectedGenre == null) state.items
-        else state.items.filter { it.genres.any { g -> g.equals(selectedGenre, ignoreCase = true) } }
-        when (sortMode) {
-            "rating" -> filtered.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
-            "year" -> filtered.sortedByDescending { it.year.toIntOrNull() ?: 0 }
-            else -> filtered
-        }
-    }
 
     val shouldLoadMore by remember(state.items.size, state.hasNext, state.isAppending) {
         derivedStateOf {
@@ -164,49 +145,6 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-            }
-
-            if (availableGenres.isNotEmpty() || state.items.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    item {
-                        val sortLabel = when (sortMode) {
-                            "rating" -> "الأعلى تقييماً"
-                            "year" -> "الأحدث سنة"
-                            else -> "ترتيب: تلقائي"
-                        }
-                        GenreChip(
-                            label = sortLabel,
-                            selected = sortMode != "default",
-                            onClick = {
-                                sortMode = when (sortMode) {
-                                    "default" -> "rating"
-                                    "rating" -> "year"
-                                    else -> "default"
-                                }
-                            }
-                        )
-                    }
-                    if (availableGenres.isNotEmpty()) {
-                        item {
-                            GenreChip(
-                                label = "الكل",
-                                selected = selectedGenre == null,
-                                onClick = { selectedGenre = null }
-                            )
-                        }
-                        items(availableGenres, key = { it }) { genre ->
-                            GenreChip(
-                                label = genre,
-                                selected = selectedGenre == genre,
-                                onClick = { selectedGenre = if (selectedGenre == genre) null else genre }
-                            )
-                        }
                     }
                 }
             }
@@ -288,7 +226,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            items(displayedItems, key = { it.url }, contentType = { "poster" }) { item ->
+                            items(state.items, key = { it.url }, contentType = { "poster" }) { item ->
                                 PosterCard(
                                     item = item,
                                     onClick = { onItemClick(item) },
@@ -363,28 +301,6 @@ private fun SegmentTab(label: String, selected: Boolean, onClick: () -> Unit) {
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
-        )
-    }
-}
-
-@Composable
-private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        color = if (selected) MaterialTheme.colorScheme.primary else ZoetSurface,
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.tvFocusableItem(
-            shape = RoundedCornerShape(18.dp),
-            focusedScale = 1.05f,
-            unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.primary else ZoetBorder,
-            onClick = onClick
-        )
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
         )
     }
 }
