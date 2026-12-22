@@ -1,5 +1,6 @@
 package com.otium.zoet
 
+import com.otium.zoet.data.CrashLog
 import com.otium.zoet.data.UpdateChecker
 import com.otium.zoet.data.ZoetRepository
 import org.junit.Assert.assertEquals
@@ -163,5 +164,32 @@ class ZoetCoreTests {
         assertEquals("", UpdateChecker.parseSha256Digest("sha256:short"))
         assertEquals("", UpdateChecker.parseSha256Digest("z".repeat(64)))
         assertEquals("", UpdateChecker.parseSha256Digest(null))
+    }
+
+    @Test
+    fun `crash log header includes form factor, api, abi, and device`() {
+        val header = CrashLog.buildHeader(
+            versionName = "4.1.2",
+            versionCode = 50,
+            time = "2026-12-22 09:00:00",
+            threadName = "main",
+            sdkInt = 30,
+            abi = "armeabi-v7a",
+            device = "Xiaomi MiTV",
+            isTv = true
+        )
+        assertTrue(header.contains("ZOET 4.1.2 (50)"))
+        assertTrue(header.contains("| TV |"))
+        assertTrue(header.contains("API 30"))
+        assertTrue(header.contains("armeabi-v7a"))
+        assertTrue(header.contains("Xiaomi MiTV"))
+        assertTrue(header.endsWith("\n"))
+    }
+
+    @Test
+    fun `trusted download url rejects spoofed github suffix and empty urls`() {
+        assertFalse(UpdateChecker.isTrustedDownloadUrl(""))
+        assertFalse(UpdateChecker.isTrustedDownloadUrl("https://notgithub.com/app.apk"))
+        assertFalse(UpdateChecker.isTrustedDownloadUrl("https://github.com.evil.com/app.apk"))
     }
 }
