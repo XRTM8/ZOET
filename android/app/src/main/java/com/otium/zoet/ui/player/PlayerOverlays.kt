@@ -392,6 +392,10 @@ fun QualitySelectionSheet(
 fun SubtitleSelectionSheet(
     subtitles: List<SubtitleTrack>,
     selectedIndex: Int,
+    sizePreset: Int = 1,
+    positionPreset: Int = 0,
+    onChangeSize: (Int) -> Unit = {},
+    onChangePosition: (Int) -> Unit = {},
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -416,7 +420,44 @@ fun SubtitleSelectionSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("اختر الترجمة", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val sizeLabel = when (sizePreset) {
+                        0 -> "الحجم: صغير"
+                        2 -> "الحجم: كبير"
+                        else -> "الحجم: متوسط"
+                    }
+                    val posLabel = if (positionPreset == 1) "الموقع: مرتفع" else "الموقع: عادي"
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusableItem(
+                                shape = RoundedCornerShape(10.dp),
+                                focusedScale = 1.02f,
+                                onClick = { onChangeSize((sizePreset + 1) % 3) }
+                            )
+                    ) {
+                        Text(sizeLabel, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(10.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusableItem(
+                                shape = RoundedCornerShape(10.dp),
+                                focusedScale = 1.02f,
+                                onClick = { onChangePosition(if (positionPreset == 0) 1 else 0) }
+                            )
+                    ) {
+                        Text(posLabel, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(10.dp))
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
                 val offMod = if (selectedIndex < 0) Modifier.focusRequester(selectedFocus) else Modifier
                 Surface(
                     shape = RoundedCornerShape(12.dp),

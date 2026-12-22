@@ -74,6 +74,8 @@ fun PlayerScreen(
     subtitles: List<SubtitleTrack> = emptyList(),
     preferredQuality: String? = null,
     initialResizeMode: Int = 0,
+    subtitleSizePreset: Int = 1,
+    subtitlePositionPreset: Int = 0,
     initialPositionMs: Long = 0L,
     episodes: List<EpisodeItem> = emptyList(),
     currentEpisodeNumber: Int = 0,
@@ -89,6 +91,8 @@ fun PlayerScreen(
     onSelectEpisode: (EpisodeItem) -> Unit = {},
     onSelectQuality: (String) -> Unit = {},
     onSelectResizeMode: (Int) -> Unit = {},
+    onSelectSubtitleSize: (Int) -> Unit = {},
+    onSelectSubtitlePosition: (Int) -> Unit = {},
     onSavePosition: (Long, Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -443,6 +447,8 @@ fun PlayerScreen(
                             subtitleView,
                             isTv = true,
                             resizeModeIndex = resizeModeIndex,
+                            sizePreset = subtitleSizePreset,
+                            positionPreset = subtitlePositionPreset,
                             controlsVisible = controlsVisible
                         )
                         layoutParams = FrameLayout.LayoutParams(
@@ -454,13 +460,17 @@ fun PlayerScreen(
                 update = { view ->
                     view.resizeMode = resizeModes[resizeModeIndex]
                     runCatching {
-                        view.subtitleView?.setBottomPaddingFraction(
-                            SubtitleController.bottomPaddingFraction(
-                                isTv = true,
-                                resizeModeIndex = resizeModeIndex,
-                                controlsVisible = controlsVisible
+                        view.subtitleView?.apply {
+                            setFractionalTextSize(SubtitleController.textSizeFraction(subtitleSizePreset))
+                            setBottomPaddingFraction(
+                                SubtitleController.bottomPaddingFraction(
+                                    isTv = true,
+                                    resizeModeIndex = resizeModeIndex,
+                                    positionPreset = subtitlePositionPreset,
+                                    controlsVisible = controlsVisible
+                                )
                             )
-                        )
+                        }
                     }
                 },
                 onRelease = { view ->
@@ -603,6 +613,10 @@ fun PlayerScreen(
         SubtitleSelectionSheet(
             subtitles = subtitles,
             selectedIndex = selectedSubtitleIndex,
+            sizePreset = subtitleSizePreset,
+            positionPreset = subtitlePositionPreset,
+            onChangeSize = onSelectSubtitleSize,
+            onChangePosition = onSelectSubtitlePosition,
             onSelect = { idx ->
                 selectedSubtitleIndex = idx
                 gestureHint = if (idx < 0) {

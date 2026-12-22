@@ -48,6 +48,8 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
     val episodeProgress by viewModel.episodeProgress.collectAsState()
     val preferredQuality by viewModel.preferredQuality.collectAsState()
     val preferredResizeMode by viewModel.preferredResizeMode.collectAsState()
+    val subtitleSizePreset by viewModel.subtitleSizePreset.collectAsState()
+    val subtitlePositionPreset by viewModel.subtitlePositionPreset.collectAsState()
     val recentSearches by viewModel.recentSearches.collectAsState()
     val isOnline by viewModel.isOnline.collectAsState()
 
@@ -82,6 +84,8 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
             subtitles = playerState.subtitles,
             preferredQuality = preferredQuality,
             initialResizeMode = preferredResizeMode,
+            subtitleSizePreset = subtitleSizePreset,
+            subtitlePositionPreset = subtitlePositionPreset,
             initialPositionMs = savedPos,
             episodes = episodes,
             currentEpisodeNumber = playerState.episodeNumber,
@@ -141,6 +145,8 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
             },
             onSelectQuality = { viewModel.savePreferredQuality(it) },
             onSelectResizeMode = { viewModel.savePreferredResizeMode(it) },
+            onSelectSubtitleSize = { viewModel.saveSubtitleSizePreset(it) },
+            onSelectSubtitlePosition = { viewModel.saveSubtitlePositionPreset(it) },
             onSavePosition = { pos, dur ->
                 playerState.item?.let { item ->
                     viewModel.saveHistory(
