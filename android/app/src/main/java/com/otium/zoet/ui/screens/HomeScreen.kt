@@ -184,55 +184,6 @@ fun HomeScreen(
                 }
             }
 
-            if (state.categories.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 8.dp)
-                ) {
-                    item(key = "all") {
-                        val selected = state.selectedGenre == "all"
-                        Surface(
-                            color = if (selected) ZoetSurfaceVariant else Color.Transparent,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.tvFocusableItem(
-                                shape = RoundedCornerShape(16.dp),
-                                focusedScale = 1.05f,
-                                unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.onSurface else ZoetBorder,
-                                onClick = { onSelectGenre("all") }
-                            )
-                        ) {
-                            Text(
-                                text = "الكل",
-                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                    items(state.categories, key = { it.id }) { cat ->
-                        val selected = state.selectedGenre == cat.id
-                        Surface(
-                            color = if (selected) ZoetSurfaceVariant else Color.Transparent,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.tvFocusableItem(
-                                shape = RoundedCornerShape(16.dp),
-                                focusedScale = 1.05f,
-                                unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.onSurface else ZoetBorder,
-                                onClick = { onSelectGenre(cat.id) }
-                            )
-                        ) {
-                            Text(
-                                text = cat.name,
-                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     state.isLoading && state.items.isEmpty() -> {
