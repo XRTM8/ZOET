@@ -345,8 +345,16 @@ impl Engine {
 
         let (ttl, key) = match path {
             "/api/home" => (120, format!("home:{page}")),
-            "/api/series" => (300, format!("series:{page}")),
-            "/api/episodes" => (120, format!("movies:{page}")),
+            "/api/series" => (
+                300,
+                format!("series:{page}:{}:{}", get("sort"), get("genre")),
+            ),
+            "/api/episodes" => (
+                300,
+                format!("movies:{page}:{}:{}", get("sort"), get("genre")),
+            ),
+            "/api/categories" => (3600, "categories:ar".into()),
+            "/api/thumbnails" => (600, format!("thumbs:{}", get("id"))),
             "/api/search" => (300, format!("search:{page}:{}", get("q").trim())),
             "/api/series/detail" => (600, format!("series:{}", get("url"))),
             "/api/episode/detail" => (45, format!("episode:{}", get("url"))),
@@ -397,18 +405,94 @@ impl Engine {
                 }
                 "/api/series" | "/api/episodes" => {
                     let is_movie = path == "/api/episodes";
-                    let c_path = format!(
-                        "{}/level/0/itemsPerPage/24/page/{provider_page}/",
-                        if is_movie { "latestMovies" } else { "latestSeries" }
+                    let kind_code = if is_movie { 1 } else { 2 };
+                    let sort_param = get("sort");
+                    let genre_param = get("genre");
+                    let key = if is_movie { "episodes" } else { "series" };
+                    if !genre_param.is_empty() && genre_param != "all" {
+                        let orderby = cinemana::normalize_sort_code(sort_param, true);
+                        let offset = (page - 1) * 30;
+                        let c_path = format!(
+                            "videosByCategory?categoryID={}&orderby={orderby}&videoKind={kind_code}&offset={offset}&level=0",
+                            url::form_urlencoded::byte_serialize(genre_param.as_bytes())
+                                .collect::<String>()
+                        );
+                        let data = self.json_get(&c_path, 10).await?;
+                        let cards: Vec<Value> = data["info"]
+                            .as_array()
+                            .map(|arr| arr.iter().map(cinemana::card).collect())
+                            .unwrap_or_default();
+                        Ok(cinemana::paginated(cards, page, key, 30))
+                    } else {
+                        let sort = cinemana::normalize_sort_code(sort_param, false);
+                        let c_path = if sort == "desc" {
+                            format!(
+                                "{}/level/0/itemsPerPage/24/page/{provider_page}/",
+                                if is_movie {
+                                    "latestMovies"
+                                } else {
+                                    "latestSeries"
+                                }
+                            )
+                        } else {
+                            format!(
+                                "video/V/2/itemsPerPage/24/level/0/videoKind/{kind_code}/sortParam/{sort}/pageNumber/{provider_page}"
+                            )
+                        };
+                        let data = self.json_get(&c_path, 10).await?;
+                        let cards: Vec<Value> =
+                            cinemana::rows(&data).iter().map(cinemana::card).collect();
+                        Ok(cinemana::paginated(cards, page, key, 24))
+                    }
+                }
+                "/api/categories" => {
+                    let (main, sub) = tokio::join!(
+                        self.json_get("mainCategories?lang=ar", 10),
+                        self.json_get("subCategories?lang=ar", 10),
                     );
-                    let data = self.json_get(&c_path, 10).await?;
-                    let cards: Vec<Value> = cinemana::rows(&data).iter().map(cinemana::card).collect();
-                    Ok(cinemana::paginated(
-                        cards,
-                        page,
-                        if is_movie { "episodes" } else { "series" },
-                        24,
-                    ))
+                    let mut seen = std::collections::HashSet::new();
+                    let mut cats = Vec::new();
+                    for data in [main, sub].into_iter().flatten() {
+                        for row in cinemana::rows(&data) {
+                            let id = cinemana::text(&row, "nb");
+                            let name = cinemana::first_text(&row, &["title", "ar_title", "en_title"]);
+                            if !id.is_empty() && !name.is_empty() && seen.insert(id.clone()) {
+                                cats.push(json!({ "id": id, "name": name }));
+                            }
+                        }
+                    }
+                    Ok(json!({ "categories": cats, "isSuccess": true }))
+                }
+                "/api/thumbnails" => {
+                    let id = get("id");
+                    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+                        return Ok(json!({ "sheets": [], "isSuccess": true }));
+                    }
+                    let data = self
+                        .json_get(&format!("video_thumbnails/video_id/{id}"), 10)
+                        .await?;
+                    let sheets: Vec<Value> = data["videoThumbnails"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|s| {
+                                    let h = cinemana::text(s, "height").parse::<u32>().unwrap_or(0);
+                                    if h < 68 {
+                                        return None;
+                                    }
+                                    let raw_url = cinemana::first_text(s, &["sprite_url", "url"]);
+                                    let url = cinemana::clean_image_url(&raw_url);
+                                    if url.is_empty() {
+                                        return None;
+                                    }
+                                    let order =
+                                        cinemana::text(s, "order").parse::<u32>().unwrap_or(0);
+                                    Some(json!({ "url": url, "rows": h / 68, "order": order }))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Ok(json!({ "sheets": sheets, "isSuccess": true }))
                 }
                 "/api/search" => {
                     let query = get("q").trim().chars().take(120).collect::<String>();
@@ -445,7 +529,15 @@ impl Engine {
                 "/api/episode/detail" => {
                     let id = cinemana::parse_id(get("url")).ok_or("Invalid Cinemana ID")?;
                     let info_path = format!("allVideoInfo/id/{id}");
-                    let files_path = format!("transcoddedFiles/id/{id}");
+                    let files_path = if get("fresh") == "1" {
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0);
+                        format!("transcoddedFiles/id/{id}?_={ts}")
+                    } else {
+                        format!("transcoddedFiles/id/{id}")
+                    };
                     let (info, files_data) = tokio::try_join!(
                         self.json_get(&info_path, 10),
                         self.json_get(&files_path, 10),

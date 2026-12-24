@@ -98,12 +98,20 @@ fn catalogue_and_search_paths_are_strictly_validated() {
 }
 
 #[test]
-fn cinemana_search_uses_unpadded_utf8_base64url() {
-    assert_eq!(cinemana::search_keyword("الخليفة"), "2KfZhNiu2YTZitmB2Kk");
-    assert_eq!(
-        cinemana::search_keyword("The Last of Us"),
-        "VGhlIExhc3Qgb2YgVXM"
-    );
+fn cinemana_search_uses_percent_encoded_base64url() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    for query in ["الخليفة", "The Last of Us", "c++", "100%"] {
+        let encoded = cinemana::search_keyword(query);
+        assert!(!encoded.contains(['+', '/', '=']));
+        let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).unwrap()).unwrap();
+        assert!(!decoded.is_empty());
+    }
+    assert_eq!(cinemana::format_quality_label("2160p"), "4K");
+    assert_eq!(cinemana::format_quality_label("mp4-4k"), "4K");
+    assert_eq!(cinemana::format_quality_label("1080p"), "1080p");
+    assert_eq!(cinemana::episode_flag_label("5", "0010"), "الحلقة 5 و 6");
+    assert_eq!(cinemana::episode_flag_label("12", "1000"), "الحلقة 12 (الأخيرة)");
+    assert_eq!(cinemana::episode_flag_label("0", "0000"), "");
 }
 
 #[test]

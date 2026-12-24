@@ -36,12 +36,11 @@ class ZoetRepository {
     private fun encodeParam(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
-    suspend fun fetchHome(kind: String, page: Int): Result<CataloguePage> = safeNetworkCall {
-        val endpoint = if (kind == "movies") {
-            "/api/episodes?page=$page"
-        } else {
-            "/api/series?page=$page"
-        }
+    suspend fun fetchHome(kind: String, page: Int, sort: String = "desc", genre: String = "all"): Result<CataloguePage> = safeNetworkCall {
+        val base = if (kind == "movies") "/api/episodes" else "/api/series"
+        val sortParam = encodeParam(sort.ifBlank { "desc" })
+        val genrePart = if (genre.isNotBlank() && genre != "all") "&genre=${encodeParam(genre)}" else ""
+        val endpoint = "$base?page=$page&sort=$sortParam$genrePart"
         val raw = RustApi.request(endpoint)
         parseCataloguePage(raw, kind, page)
     }
@@ -108,8 +107,9 @@ class ZoetRepository {
             CatalogueItem(
                 id = url,
                 title = title,
-                poster = obj.str("artwork")
-                    ?: obj.str("thumbnail")
+                poster = obj.str("thumbnail")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: obj.str("artwork")
                     ?: obj.str("poster").orEmpty(),
                 url = url,
                 source = "cinemana",
