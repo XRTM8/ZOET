@@ -251,6 +251,42 @@ pub fn extract_actors(item: &Value) -> Vec<String> {
     actors
 }
 
+pub fn extract_imdb_id(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if let Some(pos) = lower.find("tt") {
+        let digits: String = lower[pos + 2..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if digits.len() >= 6 {
+            return format!("tt{digits}");
+        }
+    }
+    if lower.contains("myanimelist.net/anime/") {
+        if let Some(pos) = lower.find("/anime/") {
+            let digits: String = lower[pos + 7..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if !digits.is_empty() {
+                return format!("mal:{digits}");
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn extract_audio_lang(item: &Value) -> String {
+    let langs = &item["videoLanguages"];
+    if langs.is_object() {
+        first_text(langs, &["en_title", "ar_title"])
+    } else if let Some(s) = langs.as_str() {
+        s.trim().to_owned()
+    } else {
+        String::new()
+    }
+}
+
 pub fn card(item: &Value) -> Value {
     let movie = text(item, "kind") == "1"
         || text(item, "mediaType") == "movie"
@@ -265,6 +301,8 @@ pub fn card(item: &Value) -> Value {
         }
     }
     let genres = extract_genres(item);
+    let imdb_id = extract_imdb_id(&first_text(item, &["imdbUrlRef", "imdbUrl", "imdbId"]));
+    let audio_lang = extract_audio_lang(item);
     let raw_year = text(item, "year");
     let year = raw_year
         .parse::<u32>()
@@ -290,6 +328,12 @@ pub fn card(item: &Value) -> Value {
         "rating": text(item, "stars"),
         "seriesUrl": if movie { String::new() } else { format!("cinemana:{}", root_id(item)) }
     });
+    if !imdb_id.is_empty() {
+        obj["imdbId"] = json!(imdb_id);
+    }
+    if !audio_lang.is_empty() {
+        obj["audioLang"] = json!(audio_lang);
+    }
     if !genres.is_empty() {
         obj["genres"] = json!(genres);
     }

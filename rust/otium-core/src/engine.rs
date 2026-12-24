@@ -355,7 +355,7 @@ impl Engine {
             ),
             "/api/categories" => (3600, "categories:ar".into()),
             "/api/thumbnails" => (600, format!("thumbs:{}", get("id"))),
-            "/api/search" => (300, format!("search:{page}:{}", get("q").trim())),
+            "/api/search" | "/api/search/title" => (300, format!("search:{}:{page}:{}", path, get("q").trim())),
             "/api/series/detail" => (600, format!("series:{}", get("url"))),
             "/api/episode/detail" => (45, format!("episode:{}", get("url"))),
             "/api/similar" => (600, format!("similar:{}", get("url"))),
@@ -493,6 +493,28 @@ impl Engine {
                         })
                         .unwrap_or_default();
                     Ok(json!({ "sheets": sheets, "isSuccess": true }))
+                }
+                "/api/search/title" => {
+                    let query = get("q").trim().chars().take(120).collect::<String>();
+                    if query.is_empty() {
+                        return Ok(json!({
+                            "query": "",
+                            "page": page,
+                            "results": [],
+                            "hasNext": false,
+                            "nextPage": null,
+                            "isSuccess": true
+                        }));
+                    }
+                    let c_path = format!(
+                        "video/V/2/itemsPerPage/20/video_title_search/{}/itemsPerPage/12/pageNumber/{provider_page}/level/0",
+                        cinemana::search_keyword(&query)
+                    );
+                    let data = self.json_get(&c_path, 8).await?;
+                    let items: Vec<Value> = cinemana::rows(&data).iter().map(cinemana::card).collect();
+                    let mut result = cinemana::paginated(items, page, "results", 12);
+                    result["query"] = json!(query);
+                    Ok(result)
                 }
                 "/api/search" => {
                     let query = get("q").trim().chars().take(120).collect::<String>();
