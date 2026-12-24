@@ -62,16 +62,29 @@ class ZoetRepository {
         parseDetail(raw)
     }
 
-    suspend fun fetchEpisodeMedia(url: String): Result<EpisodeMedia> = safeNetworkCall {
+    suspend fun fetchCategories(): Result<List<CategoryItem>> = safeNetworkCall {
+        val raw = RustApi.request("/api/categories")
+        val root = json.parseToJsonElement(raw).asObjectOrNull() ?: return@safeNetworkCall emptyList()
+        root["categories"].asArrayOrNull()?.mapNotNull { el ->
+            val obj = el.asObjectOrNull() ?: return@mapNotNull null
+            val id = obj.str("id").orEmpty()
+            val name = obj.str("name").orEmpty()
+            if (id.isNotEmpty() && name.isNotEmpty()) CategoryItem(id = id, name = name) else null
+        }.orEmpty()
+    }
+
+    suspend fun fetchEpisodeMedia(url: String, fresh: Boolean = false): Result<EpisodeMedia> = safeNetworkCall {
         val encoded = encodeParam(url)
-        val raw = RustApi.request("/api/episode/detail?url=$encoded")
+        val suffix = if (fresh) "&fresh=1" else ""
+        val raw = RustApi.request("/api/episode/detail?url=$encoded$suffix")
         val root = json.parseToJsonElement(raw).asObjectOrNull()
             ?: error("استجابة غير صالحة من المصدر")
         val err = root.str("error")
         if (!err.isNullOrEmpty()) error(err)
         EpisodeMedia(
             streams = extractStreamList(root),
-            subtitles = extractSubtitles(root)
+            subtitles = extractSubtitles(root),
+            introRanges = extractIntroRanges(root)
         )
     }
 
@@ -187,8 +200,27 @@ class ZoetRepository {
             actors = actors,
             episodes = episodes,
             streams = extractStreamList(root),
-            subtitles = extractSubtitles(root)
+            subtitles = extractSubtitles(root),
+            introRanges = extractIntroRanges(root)
         )
+    }
+
+    private fun extractIntroRanges(root: JsonObject): List<IntroRange> {
+        val arr = root["introRanges"].asArrayOrNull() ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val obj = el.asObjectOrNull() ?: return@mapNotNull null
+            val startSec = obj.str("start")?.toDoubleOrNull()
+                ?: obj["start"].asPrimitiveOrNull()?.contentOrNull?.toDoubleOrNull()
+                ?: return@mapNotNull null
+            val endSec = obj.str("end")?.toDoubleOrNull()
+                ?: obj["end"].asPrimitiveOrNull()?.contentOrNull?.toDoubleOrNull()
+                ?: return@mapNotNull null
+            if (startSec >= 0.0 && endSec > startSec + 1.0) {
+                IntroRange(startMs = (startSec * 1000.0).toLong(), endMs = (endSec * 1000.0).toLong())
+            } else {
+                null
+            }
+        }.sortedBy { it.startMs }
     }
 
     private fun extractStreamList(root: JsonObject): List<StreamSource> {

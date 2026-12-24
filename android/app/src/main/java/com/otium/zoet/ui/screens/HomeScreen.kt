@@ -70,6 +70,8 @@ fun HomeScreen(
     favourites: List<CatalogueItem>,
     gridState: LazyGridState,
     onSwitchKind: (String) -> Unit,
+    onSelectSort: (String) -> Unit = {},
+    onSelectGenre: (String) -> Unit = {},
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onToggleFavourite: (CatalogueItem) -> Unit,
@@ -145,6 +147,88 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(bottom = 8.dp)
+            ) {
+                val sorts = listOf(
+                    "desc" to "الأحدث إضافة",
+                    "r_desc" to "الأحدث إصداراً",
+                    "views_desc" to "الأكثر مشاهدة",
+                    "stars_desc" to "الأعلى تقييماً"
+                )
+                items(sorts, key = { it.first }) { (code, label) ->
+                    val selected = state.selectedSort == code
+                    Surface(
+                        color = if (selected) MaterialTheme.colorScheme.primary else ZoetSurface,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.tvFocusableItem(
+                            shape = RoundedCornerShape(18.dp),
+                            focusedScale = 1.05f,
+                            unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.primary else ZoetBorder,
+                            onClick = { onSelectSort(code) }
+                        )
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            if (state.categories.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    item(key = "all") {
+                        val selected = state.selectedGenre == "all"
+                        Surface(
+                            color = if (selected) ZoetSurfaceVariant else Color.Transparent,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.tvFocusableItem(
+                                shape = RoundedCornerShape(16.dp),
+                                focusedScale = 1.05f,
+                                unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.onSurface else ZoetBorder,
+                                onClick = { onSelectGenre("all") }
+                            )
+                        ) {
+                            Text(
+                                text = "الكل",
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    items(state.categories, key = { it.id }) { cat ->
+                        val selected = state.selectedGenre == cat.id
+                        Surface(
+                            color = if (selected) ZoetSurfaceVariant else Color.Transparent,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.tvFocusableItem(
+                                shape = RoundedCornerShape(16.dp),
+                                focusedScale = 1.05f,
+                                unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.onSurface else ZoetBorder,
+                                onClick = { onSelectGenre(cat.id) }
+                            )
+                        ) {
+                            Text(
+                                text = cat.name,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }

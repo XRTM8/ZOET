@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.otium.zoet.data.CatalogueItem
+import com.otium.zoet.data.CategoryItem
 import com.otium.zoet.data.DetailData
 import com.otium.zoet.data.HistoryEntry
+import com.otium.zoet.data.IntroRange
 import com.otium.zoet.data.LocalStore
 import com.otium.zoet.data.NetworkMonitor
 import com.otium.zoet.data.OfflineCache
@@ -25,6 +27,9 @@ import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val kind: String = "series",
+    val selectedSort: String = "desc",
+    val selectedGenre: String = "all",
+    val categories: List<CategoryItem> = emptyList(),
     val items: List<CatalogueItem> = emptyList(),
     val page: Int = 1,
     val hasNext: Boolean = false,
@@ -61,6 +66,7 @@ data class PlayerUiState(
     val episodeUrl: String = "",
     val streams: List<StreamSource> = emptyList(),
     val subtitles: List<SubtitleTrack> = emptyList(),
+    val introRanges: List<IntroRange> = emptyList(),
     val isLoading: Boolean = false,
     val error: String? = null
 )
@@ -128,6 +134,13 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
         }
         loadHome("series", reset = true)
         viewModelScope.launch {
+            repo.fetchCategories().onSuccess { cats ->
+                if (cats.isNotEmpty()) {
+                    _homeState.value = _homeState.value.copy(categories = cats)
+                }
+            }
+        }
+        viewModelScope.launch {
             delay(1200)
             if (cachedHome.containsKey("movies") || _homeState.value.kind == "movies") return@launch
             repo.fetchHome("movies", 1).onSuccess { pageData ->
@@ -159,20 +172,35 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
         loadHome(kind, reset = true)
     }
 
+    fun selectSort(sort: String) {
+        if (_homeState.value.selectedSort == sort) return
+        _homeState.value = _homeState.value.copy(selectedSort = sort)
+        loadHome(_homeState.value.kind, reset = true)
+    }
+
+    fun selectGenre(genre: String) {
+        if (_homeState.value.selectedGenre == genre) return
+        _homeState.value = _homeState.value.copy(selectedGenre = genre)
+        loadHome(_homeState.value.kind, reset = true)
+    }
+
     fun loadHome(kind: String = _homeState.value.kind, reset: Boolean = false) {
         val current = _homeState.value
         if (!reset && (current.isLoading || current.isAppending || !current.hasNext)) return
         homeJob?.cancel()
         val targetPage = if (reset) 1 else (current.page + 1)
+        val sort = current.selectedSort
+        val genre = current.selectedGenre
+        val cats = current.categories
 
         _homeState.value = if (reset) {
-            HomeUiState(kind = kind, isLoading = true)
+            HomeUiState(kind = kind, selectedSort = sort, selectedGenre = genre, categories = cats, isLoading = true)
         } else {
             current.copy(isAppending = true, error = null)
         }
 
         homeJob = viewModelScope.launch {
-            repo.fetchHome(kind, targetPage)
+            repo.fetchHome(kind, targetPage, sort = sort, genre = genre)
                 .onSuccess { pageData ->
                     val latest = _homeState.value
                     val merged = if (reset || latest.kind != kind) {
@@ -182,6 +210,9 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val nextState = HomeUiState(
                         kind = kind,
+                        selectedSort = sort,
+                        selectedGenre = genre,
+                        categories = latest.categories,
                         items = merged,
                         page = pageData.page,
                         hasNext = pageData.hasNext,
@@ -189,17 +220,19 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                         isAppending = false,
                         error = null
                     )
-                    cachedHome[kind] = nextState
+                    if (sort == "desc" && genre == "all") {
+                        cachedHome[kind] = nextState
+                    }
                     _homeState.value = nextState
-                    if (reset || targetPage == 1) {
+                    if (sort == "desc" && genre == "all" && (reset || targetPage == 1)) {
                         offlineCache.saveHome(kind, merged)
                     }
                     prefetchPosters(pageData.items.map { it.poster })
                 }
                 .onFailure { err ->
-                    val fallback = if (reset) offlineCache.loadHome(kind) else emptyList()
+                    val fallback = if (reset && sort == "desc" && genre == "all") offlineCache.loadHome(kind) else emptyList()
                     _homeState.value = if (fallback.isNotEmpty() && _homeState.value.items.isEmpty()) {
-                        HomeUiState(kind = kind, items = fallback, page = 1, hasNext = false, isLoading = false)
+                        HomeUiState(kind = kind, selectedSort = sort, selectedGenre = genre, categories = _homeState.value.categories, items = fallback, page = 1, hasNext = false, isLoading = false)
                     } else {
                         _homeState.value.copy(
                             isLoading = false,
@@ -359,6 +392,7 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                     _playerState.value = _playerState.value.copy(
                         streams = media.streams,
                         subtitles = media.subtitles,
+                        introRanges = media.introRanges,
                         isLoading = false,
                         error = if (media.streams.isEmpty()) "لا توجد مصادر متاحة" else null
                     )
@@ -368,6 +402,25 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         error = err.message ?: "تعذر تشغيل الفيديو"
                     )
+                }
+        }
+    }
+
+    fun refreshExpiredMedia() {
+        val targetUrl = _playerState.value.episodeUrl
+        if (targetUrl.isBlank()) return
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            repo.fetchEpisodeMedia(targetUrl, fresh = true)
+                .onSuccess { media ->
+                    if (media.streams.isNotEmpty()) {
+                        _playerState.value = _playerState.value.copy(
+                            streams = media.streams,
+                            subtitles = media.subtitles,
+                            introRanges = media.introRanges,
+                            error = null
+                        )
+                    }
                 }
         }
     }

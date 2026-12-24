@@ -53,9 +53,24 @@ data class SubtitleTrack(
     val label: String = "العربية"
 )
 
+@Immutable
+@Serializable
+data class IntroRange(
+    val startMs: Long = 0L,
+    val endMs: Long = 0L
+)
+
+@Immutable
+@Serializable
+data class CategoryItem(
+    val id: String = "",
+    val name: String = ""
+)
+
 data class EpisodeMedia(
     val streams: List<StreamSource> = emptyList(),
-    val subtitles: List<SubtitleTrack> = emptyList()
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val introRanges: List<IntroRange> = emptyList()
 )
 
 @Serializable
@@ -70,7 +85,8 @@ data class DetailData(
     val actors: List<String> = emptyList(),
     val episodes: List<EpisodeItem> = emptyList(),
     val streams: List<StreamSource> = emptyList(),
-    val subtitles: List<SubtitleTrack> = emptyList()
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val introRanges: List<IntroRange> = emptyList()
 )
 
 @Immutable

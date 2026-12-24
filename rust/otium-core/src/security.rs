@@ -29,8 +29,40 @@ fn cinemana_list_re() -> &'static Regex {
 fn cinemana_id_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(allVideoInfo|videoSeason|transcoddedFiles|relatedVideos)/id/[0-9]+$")
-            .expect("Fixed regex")
+        Regex::new(
+            r"^(allVideoInfo|videoSeason|transcoddedFiles|relatedVideos)/id/[0-9]+(\?_=[0-9]{1,16})?$|^video_thumbnails/video_id/[0-9]+$",
+        )
+        .expect("Fixed regex")
+    })
+}
+
+fn cinemana_catalog_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"^video/V/2/itemsPerPage/[0-9]{1,3}/level/0/videoKind/[12]/sortParam/(desc|asc|r_desc|r_asc|views_desc|stars_desc)/pageNumber/[0-9]{1,4}$",
+        )
+        .expect("Fixed regex")
+    })
+}
+
+fn cinemana_category_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"^(mainCategories|subCategories)\?lang=(ar|en)$|^videosByCategory\?categoryID=[0-9]+&orderby=(desc|asc|r_desc|r_asc|views_desc|stars_desc|title_asc|title_desc)&videoKind=[12]&offset=[0-9]{1,6}&level=0$",
+        )
+        .expect("Fixed regex")
+    })
+}
+
+fn cinemana_adv_search_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"^AdvancedSearch\?level=0&type=(movies|series)&videoTitle=[^&#]+&staffTitle=[^&#]+&year=[0-9]{4},[0-9]{4}&page=[0-9]{1,4}$",
+        )
+        .expect("Fixed regex")
     })
 }
 
@@ -85,15 +117,20 @@ pub fn safe_subtitle(raw: &str) -> Option<Url> {
 }
 
 pub fn valid_cinemana_path(path: &str) -> bool {
-    if path.to_ascii_lowercase().contains("%2f") {
+    let lower = path.to_ascii_lowercase();
+    if lower.contains("%2f") || path.contains("..") || path.contains('#') {
         return false;
     }
     let allowed = cinemana_list_re().is_match(path)
         || cinemana_id_re().is_match(path)
-        || cinemana_search_re().is_match(path);
+        || cinemana_search_re().is_match(path)
+        || cinemana_catalog_re().is_match(path)
+        || cinemana_category_re().is_match(path)
+        || cinemana_adv_search_re().is_match(path);
+    let path_only = path.split('?').next().unwrap_or(path);
     allowed
         && Url::parse(&format!("{CINEMANA_BASE}{path}"))
-            .map(|u| u.path() == format!("/api/android/{path}"))
+            .map(|u| u.path() == format!("/api/android/{path_only}"))
             .unwrap_or(false)
 }
 

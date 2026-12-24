@@ -112,6 +112,26 @@ fn cinemana_search_uses_percent_encoded_base64url() {
     assert_eq!(cinemana::episode_flag_label("5", "0010"), "الحلقة 5 و 6");
     assert_eq!(cinemana::episode_flag_label("12", "1000"), "الحلقة 12 (الأخيرة)");
     assert_eq!(cinemana::episode_flag_label("0", "0000"), "");
+    for path in [
+        "video/V/2/itemsPerPage/24/level/0/videoKind/1/sortParam/views_desc/pageNumber/0",
+        "video/V/2/itemsPerPage/24/level/0/videoKind/2/sortParam/stars_desc/pageNumber/1",
+        "mainCategories?lang=ar",
+        "subCategories?lang=ar",
+        "videosByCategory?categoryID=84&orderby=title_asc&videoKind=1&offset=0&level=0",
+        "video_thumbnails/video_id/12345",
+        "transcoddedFiles/id/12345?_=1735000000000",
+        "AdvancedSearch?level=0&type=movies&videoTitle=batman&staffTitle=batman&year=1900,2030&page=0",
+    ] {
+        assert!(valid_cinemana_path(path), "should allow: {path}");
+    }
+    for bad in [
+        "AdvancedSearch?level=0&type=invalid&videoTitle=a&staffTitle=a&year=1900,2030&page=0",
+        "videosByCategory?categoryID=84&orderby=evil&videoKind=1&offset=0&level=0",
+        "transcoddedFiles/id/12345?_=abc",
+        "mainCategories?lang=ar/../admin",
+    ] {
+        assert!(!valid_cinemana_path(bad), "should reject: {bad}");
+    }
 }
 
 #[test]

@@ -510,10 +510,54 @@ impl Engine {
                         "video/V/2/itemsPerPage/20/video_title_search/{}/itemsPerPage/12/pageNumber/{provider_page}/level/0",
                         cinemana::search_keyword(&query)
                     );
-                    let data = self.json_get(&c_path, 10).await?;
-                    let items: Vec<Value> = cinemana::rows(&data).iter().map(cinemana::card).collect();
-                    let mut result = cinemana::paginated(items, page, "results", 12);
-                    result["query"] = json!(query);
+                    let enc_q: String =
+                        url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+                    let adv_movies = format!(
+                        "AdvancedSearch?level=0&type=movies&videoTitle={enc_q}&staffTitle={enc_q}&year=1900,2030&page={provider_page}"
+                    );
+                    let adv_series = format!(
+                        "AdvancedSearch?level=0&type=series&videoTitle={enc_q}&staffTitle={enc_q}&year=1900,2030&page={provider_page}"
+                    );
+                    let (primary, movies_adv, series_adv) = tokio::join!(
+                        self.json_get(&c_path, 10),
+                        self.json_get(&adv_movies, 8),
+                        self.json_get(&adv_series, 8),
+                    );
+                    let data = primary?;
+                    let mut seen_urls = std::collections::HashSet::new();
+                    let mut items: Vec<Value> = Vec::new();
+                    let primary_rows = cinemana::rows(&data);
+                    let has_next_primary = primary_rows.len() >= 12;
+                    for row in primary_rows {
+                        let c = cinemana::card(&row);
+                        let u = cinemana::text(&c, "url");
+                        if !u.is_empty() && seen_urls.insert(u) {
+                            items.push(c);
+                        }
+                    }
+                    let mut has_next_adv = false;
+                    for extra in [movies_adv, series_adv].into_iter().flatten() {
+                        let extra_rows = cinemana::rows(&extra);
+                        if extra_rows.len() >= 12 {
+                            has_next_adv = true;
+                        }
+                        for row in extra_rows {
+                            let c = cinemana::card(&row);
+                            let u = cinemana::text(&c, "url");
+                            if !u.is_empty() && seen_urls.insert(u) {
+                                items.push(c);
+                            }
+                        }
+                    }
+                    let has_next = has_next_primary || has_next_adv;
+                    let result = json!({
+                        "page": page,
+                        "hasNext": has_next,
+                        "nextPage": if has_next { Some(page + 1) } else { None },
+                        "results": items,
+                        "query": query,
+                        "isSuccess": true
+                    });
                     Ok(result)
                 }
                 "/api/series/detail" => {
