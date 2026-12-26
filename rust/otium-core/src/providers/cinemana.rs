@@ -352,6 +352,83 @@ pub fn paginated(items: Vec<Value>, page: u32, key: &str, size: usize) -> Value 
     result
 }
 
+pub fn format_duration(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0" {
+        return String::new();
+    }
+    if trimmed.contains(':')
+        || trimmed.contains('س')
+        || trimmed.contains('د')
+        || trimmed.contains('m')
+        || trimmed.contains('h')
+    {
+        return trimmed.to_owned();
+    }
+    let Ok(val) = trimmed.parse::<f64>() else {
+        return trimmed.to_owned();
+    };
+    if !val.is_finite() || val <= 0.0 {
+        return String::new();
+    }
+    let total_secs = val.round() as u64;
+    if total_secs < 60 {
+        return String::new();
+    }
+    let total_mins = total_secs / 60;
+    let hours = total_mins / 60;
+    let mins = total_mins % 60;
+    match (hours, mins) {
+        (0, m) => format!("{m} د"),
+        (h, 0) => format!("{h} س"),
+        (h, m) => format!("{h} س {m} د"),
+    }
+}
+
+pub fn extract_category_ids(item: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(cats) = item["categories"].as_array() {
+        for cat in cats {
+            let id = first_text(cat, &["nb", "id", "categoryID"]);
+            if !id.is_empty() && id != "0" && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+pub fn dedupe_key_title(title: &str) -> String {
+    let lower = title.to_lowercase();
+    let mut out = String::with_capacity(lower.len());
+    for ch in lower.chars() {
+        let mapped = match ch {
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ى' => 'ي',
+            'ة' => 'ه',
+            'ؤ' => 'و',
+            'ئ' => 'ي',
+            '\u{064b}'..='\u{065f}' | '\u{0670}' | '\u{0640}' => continue,
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        };
+        if mapped == ' ' {
+            if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
+        } else {
+            out.push(mapped);
+        }
+    }
+    let trimmed = out.trim();
+    for suffix in [" مدبلج", " مترجم", " dubbed", " dub", " subbed", " sub"] {
+        if let Some(stripped) = trimmed.strip_suffix(suffix) {
+            return stripped.trim().to_owned();
+        }
+    }
+    trimmed.to_owned()
+}
+
 pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
     if !info.is_object() || text(info, "nb").is_empty() {
         return json!({ "error": "بيانات المسلسل غير متاحة", "isSuccess": false });
@@ -359,7 +436,7 @@ pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
     let mut result = card(info);
     result["poster"] = json!(artwork(info));
     result["story"] = json!(first_text(info, &["ar_content", "en_content"]));
-    result["duration"] = json!(first_text(info, &["duration", "time"]));
+    result["duration"] = json!(format_duration(&first_text(info, &["duration", "time"])));
     let actors = extract_actors(info);
     if !actors.is_empty() {
         result["actors"] = json!(actors);
@@ -435,7 +512,7 @@ pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Valu
     let mut result = card(info);
     result["poster"] = json!(artwork(info));
     result["story"] = json!(first_text(info, &["ar_content", "en_content"]));
-    result["duration"] = json!(first_text(info, &["duration", "time"]));
+    result["duration"] = json!(format_duration(&first_text(info, &["duration", "time"])));
     let is_movie = text(info, "kind") == "1"
         || text(info, "mediaType") == "movie"
         || text(info, "type") == "movie"

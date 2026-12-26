@@ -210,11 +210,11 @@ fun HomeScreen(
                             contentPadding = PaddingValues(
                                 start = 24.dp,
                                 end = 24.dp,
-                                top = 6.dp,
-                                bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                                top = 10.dp,
+                                bottom = 48.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             val recentHistory = history.take(3)
@@ -292,8 +292,8 @@ fun HomeScreen(
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 24.dp, bottom = 24.dp)
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
         ) {
             SmallFloatingActionButton(
                 onClick = { scope.launch { gridState.animateScrollToItem(0) } },

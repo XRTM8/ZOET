@@ -6,6 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.krmzi.app.RustApi
 import com.otium.zoet.ui.ZoetAppShell
 import com.otium.zoet.ui.ZoetViewModel
@@ -20,8 +23,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ZoetTheme {
-                ZoetAppShell(viewModel = viewModel)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                ZoetTheme {
+                    ZoetAppShell(viewModel = viewModel)
+                }
             }
         }
     }

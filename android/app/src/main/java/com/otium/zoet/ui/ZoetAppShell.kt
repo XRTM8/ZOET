@@ -224,7 +224,10 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                     hasUpdateBadge = availableUpdate != null,
                     onSelectTab = { tab ->
                         currentTab = tab
-                        if (tab == ZoetTab.SEARCH) searchFocusTrigger++
+                        if (tab == ZoetTab.SEARCH) {
+                            searchFocusTrigger++
+                            viewModel.ensureCategoriesLoaded()
+                        }
                     },
                     onHomeReselect = { scope.launch { activeHomeGridState.animateScrollToItem(0) } },
                     onOpenSettings = { showSettings = true }
@@ -282,13 +285,18 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                         )
                         ZoetTab.SEARCH -> SearchScreen(
                             state = searchState,
-                            suggestedItems = homeState.items,
+                            categories = homeState.categories,
                             favourites = favourites,
                             recentSearches = recentSearches,
                             focusRequestTrigger = searchFocusTrigger,
                             onQueryChange = { viewModel.updateSearchQuery(it) },
                             onSearch = { viewModel.performSearch(it) },
                             onLoadMore = { viewModel.loadMoreSearch() },
+                            onSelectCategory = { viewModel.selectSearchCategory(it) },
+                            onClearCategory = { viewModel.clearSearchCategory() },
+                            onSelectCategoryKind = { viewModel.setSearchCategoryKind(it) },
+                            onLoadMoreCategory = { viewModel.loadMoreSearchCategory() },
+                            onRetryCategories = { viewModel.ensureCategoriesLoaded(force = true) },
                             onToggleFavourite = { viewModel.toggleFavourite(it) },
                             onItemClick = { item ->
                                 activeDetailItem = item

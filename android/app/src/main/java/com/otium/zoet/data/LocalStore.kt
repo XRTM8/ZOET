@@ -75,9 +75,22 @@ class LocalStore(private val context: Context) {
         (prefs[subtitlePositionKey] ?: 0).coerceIn(0, 1)
     }
 
+    private fun normalizeSearchKey(raw: String): String =
+        raw.trim()
+            .replace(Regex("\\s+"), " ")
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
+            .replace('ة', 'ه')
+            .replace('ى', 'ي')
+            .lowercase()
+
     val recentSearches: Flow<List<String>> = context.dataStore.data.map { prefs ->
         val raw = prefs[recentSearchesKey] ?: return@map emptyList()
-        runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+        val list = runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+        list.map { it.trim().replace(Regex("\\s+"), " ") }
+            .filter { it.isNotEmpty() }
+            .distinctBy { normalizeSearchKey(it) }
     }
 
     suspend fun toggleFavourite(item: CatalogueItem) = withContext(Dispatchers.IO) {
@@ -141,16 +154,19 @@ class LocalStore(private val context: Context) {
     }
 
     suspend fun addSearchQuery(query: String) {
-        val clean = query.trim()
+        val clean = query.trim().replace(Regex("\\s+"), " ")
         if (clean.isEmpty()) return
+        val cleanKey = normalizeSearchKey(clean)
         context.dataStore.edit { prefs ->
             val current = prefs[recentSearchesKey]
                 ?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }
                 .orEmpty()
-                .filterNot { it.equals(clean, ignoreCase = true) }
+                .map { it.trim().replace(Regex("\\s+"), " ") }
+                .filter { it.isNotEmpty() && normalizeSearchKey(it) != cleanKey }
+                .distinctBy { normalizeSearchKey(it) }
                 .toMutableList()
             current.add(0, clean)
-            prefs[recentSearchesKey] = json.encodeToString(current.take(5))
+            prefs[recentSearchesKey] = json.encodeToString(current.take(6))
         }
     }
 

@@ -28,6 +28,21 @@ class OfflineCache(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    fun saveCategories(items: List<CategoryItem>) {
+        if (items.isEmpty()) return
+        runCatching {
+            File(dir, "categories.json").writeText(json.encodeToString(items))
+        }
+    }
+
+    fun loadCategories(): List<CategoryItem> {
+        val file = File(dir, "categories.json")
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<CategoryItem>>(file.readText())
+        }.getOrDefault(emptyList())
+    }
+
     fun saveDetail(url: String, detail: DetailData) {
         if (url.isBlank()) return
         runCatching {

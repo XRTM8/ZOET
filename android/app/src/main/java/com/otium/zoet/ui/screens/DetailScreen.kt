@@ -181,7 +181,8 @@ fun DetailScreen(
                                     val r = detail?.rating.orEmpty()
                                     if (r.isNotEmpty() && r != "0") add("★ $r")
                                     val d = detail?.duration.orEmpty()
-                                    if (d.isNotEmpty()) add(d)
+                                    val formattedDuration = formatDetailDuration(d)
+                                    if (formattedDuration.isNotEmpty()) add(formattedDuration)
                                 }
                                 if (metaParts.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -272,12 +273,22 @@ fun DetailScreen(
                                     FilterChip(
                                         selected = selectedSeason == s,
                                         onClick = { selectedSeason = s },
-                                        label = { Text("الموسم $s") },
+                                        label = {
+                                            Text(
+                                                text = "الموسم $s",
+                                                color = if (selectedSeason == s) {
+                                                    androidx.compose.ui.graphics.Color.Black
+                                                } else {
+                                                    androidx.compose.ui.graphics.Color.White
+                                                }
+                                            )
+                                        },
                                         shape = RoundedCornerShape(18.dp),
                                         colors = FilterChipDefaults.filterChipColors(
                                             containerColor = ZoetSurface,
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                            labelColor = androidx.compose.ui.graphics.Color.White,
+                                            selectedContainerColor = androidx.compose.ui.graphics.Color.White,
+                                            selectedLabelColor = androidx.compose.ui.graphics.Color.Black
                                         ),
                                         modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(18.dp))
                                     )
@@ -374,5 +385,21 @@ fun DetailScreen(
                 }
             }
         }
+    }
+}
+
+private fun formatDetailDuration(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed == "0") return ""
+    if (trimmed.contains(':') || trimmed.contains('س') || trimmed.contains('د')) return trimmed
+    val secs = trimmed.toDoubleOrNull() ?: return trimmed
+    if (!secs.isFinite() || secs < 60.0) return ""
+    val totalMins = (secs / 60.0).toInt()
+    val hours = totalMins / 60
+    val mins = totalMins % 60
+    return when {
+        hours > 0 && mins > 0 -> "$hours س $mins د"
+        hours > 0 -> "$hours س"
+        else -> "$mins د"
     }
 }

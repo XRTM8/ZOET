@@ -612,10 +612,130 @@ impl Engine {
                 }
                 "/api/similar" => {
                     let id = cinemana::parse_id(get("url")).ok_or("Invalid Cinemana ID")?;
+                    let info_path = format!("allVideoInfo/id/{id}");
                     let sim_path = format!("relatedVideos/id/{id}");
-                    let data = self.json_get(&sim_path, 10).await?;
-                    let items: Vec<Value> =
-                        cinemana::rows(&data).iter().map(cinemana::card).collect();
+                    let (info_res, sim_res) = tokio::join!(
+                        self.json_get(&info_path, 8),
+                        self.json_get(&sim_path, 10),
+                    );
+                    let mut seen_urls = std::collections::HashSet::new();
+                    let mut seen_roots = std::collections::HashSet::new();
+                    let mut seen_titles = std::collections::HashSet::new();
+                    let mut seen_imdb = std::collections::HashSet::new();
+
+                    // Exclude the current item itself, its root series, imdbId, and normalized title
+                    seen_urls.insert(format!("cinemana:{id}"));
+                    let mut target_kind_code = 2u8;
+                    let mut category_ids = Vec::new();
+                    if let Ok(ref info) = info_res {
+                        let root = cinemana::root_id(info);
+                        if !root.is_empty() && root != "0" {
+                            seen_roots.insert(format!("cinemana:{root}"));
+                        }
+                        let t = cinemana::title(info);
+                        let tk = cinemana::dedupe_key_title(&t);
+                        if !tk.is_empty() {
+                            seen_titles.insert(tk);
+                        }
+                        for key in ["ar_title", "en_title", "other_title"] {
+                            let v = cinemana::dedupe_key_title(&cinemana::text(info, key));
+                            if !v.is_empty() {
+                                seen_titles.insert(v);
+                            }
+                        }
+                        let imdb = cinemana::extract_imdb_id(&cinemana::first_text(
+                            info,
+                            &["imdbUrlRef", "imdbUrl", "imdbId"],
+                        ));
+                        if !imdb.is_empty() {
+                            seen_imdb.insert(imdb);
+                        }
+                        let is_movie = cinemana::text(info, "kind") == "1"
+                            || (cinemana::text(info, "rootSeries") == "0"
+                                && cinemana::text(info, "kind") != "2");
+                        target_kind_code = if is_movie { 1 } else { 2 };
+                        category_ids = cinemana::extract_category_ids(info);
+                    }
+
+                    let mut items: Vec<Value> = Vec::new();
+                    let push_unique = |card: Value,
+                                       items: &mut Vec<Value>,
+                                       seen_urls: &mut std::collections::HashSet<String>,
+                                       seen_roots: &mut std::collections::HashSet<String>,
+                                       seen_titles: &mut std::collections::HashSet<String>,
+                                       seen_imdb: &mut std::collections::HashSet<String>| {
+                        let u = cinemana::text(&card, "url");
+                        if u.is_empty() || seen_urls.contains(&u) {
+                            return;
+                        }
+                        let root = cinemana::text(&card, "seriesUrl");
+                        if !root.is_empty() && seen_roots.contains(&root) {
+                            return;
+                        }
+                        let imdb = cinemana::text(&card, "imdbId");
+                        if !imdb.is_empty() && seen_imdb.contains(&imdb) {
+                            return;
+                        }
+                        let tkey = cinemana::dedupe_key_title(&cinemana::text(&card, "title"));
+                        if !tkey.is_empty() && seen_titles.contains(&tkey) {
+                            return;
+                        }
+                        seen_urls.insert(u);
+                        if !root.is_empty() {
+                            seen_roots.insert(root);
+                        }
+                        if !imdb.is_empty() {
+                            seen_imdb.insert(imdb);
+                        }
+                        if !tkey.is_empty() {
+                            seen_titles.insert(tkey);
+                        }
+                        items.push(card);
+                    };
+
+                    if let Ok(data) = sim_res {
+                        for row in cinemana::rows(&data) {
+                            let c = cinemana::card(&row);
+                            push_unique(
+                                c,
+                                &mut items,
+                                &mut seen_urls,
+                                &mut seen_roots,
+                                &mut seen_titles,
+                                &mut seen_imdb,
+                            );
+                        }
+                    }
+
+                    // Supplement (or replace when relatedVideos is sparse/empty) with items from the same category & kind
+                    if items.len() < 10 {
+                        if let Some(cat_id) = category_ids.first() {
+                            let enc_cat: String =
+                                url::form_urlencoded::byte_serialize(cat_id.as_bytes()).collect();
+                            let cat_path = format!(
+                                "videosByCategory?categoryID={enc_cat}&orderby=views_desc&videoKind={target_kind_code}&offset=0&level=0"
+                            );
+                            if let Ok(cat_data) = self.json_get(&cat_path, 8).await {
+                                if let Some(arr) = cat_data["info"].as_array() {
+                                    for row in arr {
+                                        if items.len() >= 14 {
+                                            break;
+                                        }
+                                        let c = cinemana::card(row);
+                                        push_unique(
+                                            c,
+                                            &mut items,
+                                            &mut seen_urls,
+                                            &mut seen_roots,
+                                            &mut seen_titles,
+                                            &mut seen_imdb,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Ok(json!({
                         "results": items,
                         "isSuccess": true
