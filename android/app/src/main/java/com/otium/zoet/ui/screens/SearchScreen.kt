@@ -105,10 +105,7 @@ fun SearchScreen(
     val browsingCategory = state.query.isBlank() && activeCategory != null
 
     val dedupedRecents = remember(recentSearches) {
-        recentSearches
-            .map { it.trim().replace(Regex("\\s+"), " ") }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
+        com.otium.zoet.ui.util.ZoetBidi.dedupeRecentSearches(recentSearches)
     }
 
     val shouldLoadMore by remember(
@@ -168,7 +165,16 @@ fun SearchScreen(
         OutlinedTextField(
             value = state.query,
             onValueChange = onQueryChange,
-            placeholder = { Text("ابحث عن مسلسل أو فيلم أو ممثل...") },
+            placeholder = {
+                Text(
+                    text = "ابحث عن فيلم أو مسلسل…",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        textDirection = androidx.compose.ui.text.style.TextDirection.Rtl
+                    )
+                )
+            },
             singleLine = true,
             shape = RoundedCornerShape(24.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -571,13 +577,15 @@ private fun TvMinimalPatternCategoryCard(
 
             Text(
                 text = category.name,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    textDirection = androidx.compose.ui.text.style.TextDirection.Rtl
+                ),
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFFF4F4F5),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .align(Alignment.BottomEnd)
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             )
         }

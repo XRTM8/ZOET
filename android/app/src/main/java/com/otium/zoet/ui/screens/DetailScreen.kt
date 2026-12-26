@@ -103,7 +103,11 @@ fun DetailScreen(
                 onClick = onBack,
                 modifier = Modifier.tvFocusRing(shape = CircleShape, focusedScale = 1.08f)
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "رجوع",
+                    tint = androidx.compose.ui.graphics.Color.White
+                )
             }
             IconButton(
                 onClick = {
@@ -181,7 +185,7 @@ fun DetailScreen(
                                     val r = detail?.rating.orEmpty()
                                     if (r.isNotEmpty() && r != "0") add("★ $r")
                                     val d = detail?.duration.orEmpty()
-                                    val formattedDuration = formatDetailDuration(d)
+                                    val formattedDuration = com.otium.zoet.ui.util.ZoetBidi.formatDuration(d)
                                     if (formattedDuration.isNotEmpty()) add(formattedDuration)
                                 }
                                 if (metaParts.isNotEmpty()) {
@@ -237,11 +241,15 @@ fun DetailScreen(
                             var expanded by rememberSaveable { mutableStateOf(false) }
                             Text(
                                 text = desc,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    textDirection = androidx.compose.ui.text.style.TextDirection.Rtl,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Right
+                                ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = if (expanded) Int.MAX_VALUE else 3,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .tvFocusableItem(
                                         shape = RoundedCornerShape(8.dp),
                                         focusedScale = 1.01f,

@@ -379,9 +379,9 @@ pub fn format_duration(raw: &str) -> String {
     let hours = total_mins / 60;
     let mins = total_mins % 60;
     match (hours, mins) {
-        (0, m) => format!("{m} د"),
-        (h, 0) => format!("{h} س"),
-        (h, m) => format!("{h} س {m} د"),
+        (0, m) => format!("\u{2067}{m} د\u{2069}"),
+        (h, 0) => format!("\u{2067}{h} س\u{2069}"),
+        (h, m) => format!("\u{2067}{h} س {m} د\u{2069}"),
     }
 }
 

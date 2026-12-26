@@ -77,7 +77,7 @@ object SubtitleController {
                         textColor.toArgb(),
                         bgColor,
                         Color.Transparent.toArgb(),
-                        CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                         Color.Black.toArgb(),
                         null
                     )

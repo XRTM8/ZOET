@@ -611,130 +611,138 @@ impl Engine {
                     cinemana::normalize_episode_detail(&info, &files_data)
                 }
                 "/api/similar" => {
+                    // NOTE: Cinemana's `relatedVideos/id/<id>` endpoint is broken upstream and
+                    // returns the same hardcoded titles (Need for Speed / Lego Movie / Rio 2).
+                    // Build real recommendations strictly matched by media kind and categories,
+                    // with deterministic variety offset per item ID so different works get distinct lists.
                     let id = cinemana::parse_id(get("url")).ok_or("Invalid Cinemana ID")?;
                     let info_path = format!("allVideoInfo/id/{id}");
-                    let sim_path = format!("relatedVideos/id/{id}");
-                    let (info_res, sim_res) = tokio::join!(
-                        self.json_get(&info_path, 8),
-                        self.json_get(&sim_path, 10),
-                    );
+                    let info = self.json_get(&info_path, 10).await?;
+
                     let mut seen_urls = std::collections::HashSet::new();
                     let mut seen_roots = std::collections::HashSet::new();
                     let mut seen_titles = std::collections::HashSet::new();
                     let mut seen_imdb = std::collections::HashSet::new();
 
-                    // Exclude the current item itself, its root series, imdbId, and normalized title
                     seen_urls.insert(format!("cinemana:{id}"));
-                    let mut target_kind_code = 2u8;
-                    let mut category_ids = Vec::new();
-                    if let Ok(ref info) = info_res {
-                        let root = cinemana::root_id(info);
-                        if !root.is_empty() && root != "0" {
-                            seen_roots.insert(format!("cinemana:{root}"));
+                    let root = cinemana::root_id(&info);
+                    if !root.is_empty() && root != "0" {
+                        seen_roots.insert(format!("cinemana:{root}"));
+                    }
+                    for key in ["ar_title", "en_title", "other_title"] {
+                        let v = cinemana::dedupe_key_title(&cinemana::text(&info, key));
+                        if !v.is_empty() {
+                            seen_titles.insert(v);
                         }
-                        let t = cinemana::title(info);
-                        let tk = cinemana::dedupe_key_title(&t);
-                        if !tk.is_empty() {
-                            seen_titles.insert(tk);
-                        }
-                        for key in ["ar_title", "en_title", "other_title"] {
-                            let v = cinemana::dedupe_key_title(&cinemana::text(info, key));
-                            if !v.is_empty() {
-                                seen_titles.insert(v);
-                            }
-                        }
-                        let imdb = cinemana::extract_imdb_id(&cinemana::first_text(
-                            info,
-                            &["imdbUrlRef", "imdbUrl", "imdbId"],
-                        ));
-                        if !imdb.is_empty() {
-                            seen_imdb.insert(imdb);
-                        }
-                        let is_movie = cinemana::text(info, "kind") == "1"
-                            || (cinemana::text(info, "rootSeries") == "0"
-                                && cinemana::text(info, "kind") != "2");
-                        target_kind_code = if is_movie { 1 } else { 2 };
-                        category_ids = cinemana::extract_category_ids(info);
+                    }
+                    let primary_title = cinemana::dedupe_key_title(&cinemana::title(&info));
+                    if !primary_title.is_empty() {
+                        seen_titles.insert(primary_title);
+                    }
+                    let imdb = cinemana::extract_imdb_id(&cinemana::first_text(
+                        &info,
+                        &["imdbUrlRef", "imdbUrl", "imdbId"],
+                    ));
+                    if !imdb.is_empty() {
+                        seen_imdb.insert(imdb);
                     }
 
-                    let mut items: Vec<Value> = Vec::new();
-                    let push_unique = |card: Value,
-                                       items: &mut Vec<Value>,
-                                       seen_urls: &mut std::collections::HashSet<String>,
-                                       seen_roots: &mut std::collections::HashSet<String>,
-                                       seen_titles: &mut std::collections::HashSet<String>,
-                                       seen_imdb: &mut std::collections::HashSet<String>| {
-                        let u = cinemana::text(&card, "url");
-                        if u.is_empty() || seen_urls.contains(&u) {
-                            return;
-                        }
-                        let root = cinemana::text(&card, "seriesUrl");
-                        if !root.is_empty() && seen_roots.contains(&root) {
-                            return;
-                        }
-                        let imdb = cinemana::text(&card, "imdbId");
-                        if !imdb.is_empty() && seen_imdb.contains(&imdb) {
-                            return;
-                        }
-                        let tkey = cinemana::dedupe_key_title(&cinemana::text(&card, "title"));
-                        if !tkey.is_empty() && seen_titles.contains(&tkey) {
-                            return;
-                        }
-                        seen_urls.insert(u);
-                        if !root.is_empty() {
-                            seen_roots.insert(root);
-                        }
-                        if !imdb.is_empty() {
-                            seen_imdb.insert(imdb);
-                        }
-                        if !tkey.is_empty() {
-                            seen_titles.insert(tkey);
-                        }
-                        items.push(card);
+                    let is_movie = cinemana::text(&info, "kind") == "1"
+                        || (cinemana::text(&info, "rootSeries") == "0"
+                            && cinemana::text(&info, "kind") != "2");
+                    let target_kind_code = if is_movie { 1u8 } else { 2u8 };
+                    let target_media_type = if is_movie { "movie" } else { "series" };
+                    let category_ids = cinemana::extract_category_ids(&info);
+                    let target_genres: std::collections::HashSet<String> = cinemana::extract_genres(&info)
+                        .into_iter()
+                        .map(|g| g.to_lowercase())
+                        .collect();
+
+                    let id_num = id.parse::<u64>().unwrap_or(0);
+                    let offset = ((id_num % 4) * 30) as u32;
+                    let orderby = match id_num % 3 {
+                        0 => "views_desc",
+                        1 => "stars_desc",
+                        _ => "r_desc",
                     };
 
-                    if let Ok(data) = sim_res {
-                        for row in cinemana::rows(&data) {
-                            let c = cinemana::card(&row);
-                            push_unique(
-                                c,
-                                &mut items,
-                                &mut seen_urls,
-                                &mut seen_roots,
-                                &mut seen_titles,
-                                &mut seen_imdb,
-                            );
-                        }
+                    let mut candidates: Vec<(i32, Value)> = Vec::new();
+                    let mut fetch_paths = Vec::new();
+                    for cat_id in category_ids.iter().take(2) {
+                        let enc_cat: String =
+                            url::form_urlencoded::byte_serialize(cat_id.as_bytes()).collect();
+                        fetch_paths.push(format!(
+                            "videosByCategory?categoryID={enc_cat}&orderby={orderby}&videoKind={target_kind_code}&offset={offset}&level=0"
+                        ));
                     }
-
-                    // Supplement (or replace when relatedVideos is sparse/empty) with items from the same category & kind
-                    if items.len() < 10 {
+                    // Fallback to offset=0 if rotating offset yields sparse results
+                    if offset > 0 {
                         if let Some(cat_id) = category_ids.first() {
                             let enc_cat: String =
                                 url::form_urlencoded::byte_serialize(cat_id.as_bytes()).collect();
-                            let cat_path = format!(
-                                "videosByCategory?categoryID={enc_cat}&orderby=views_desc&videoKind={target_kind_code}&offset=0&level=0"
-                            );
-                            if let Ok(cat_data) = self.json_get(&cat_path, 8).await {
-                                if let Some(arr) = cat_data["info"].as_array() {
-                                    for row in arr {
-                                        if items.len() >= 14 {
-                                            break;
-                                        }
-                                        let c = cinemana::card(row);
-                                        push_unique(
-                                            c,
-                                            &mut items,
-                                            &mut seen_urls,
-                                            &mut seen_roots,
-                                            &mut seen_titles,
-                                            &mut seen_imdb,
-                                        );
-                                    }
-                                }
-                            }
+                            fetch_paths.push(format!(
+                                "videosByCategory?categoryID={enc_cat}&orderby=stars_desc&videoKind={target_kind_code}&offset=0&level=0"
+                            ));
                         }
                     }
+
+                    for path in fetch_paths {
+                        let Ok(cat_data) = self.json_get(&path, 8).await else {
+                            continue;
+                        };
+                        let rows = cat_data["info"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_else(|| cinemana::rows(&cat_data));
+                        for row in rows {
+                            let c = cinemana::card(&row);
+                            if cinemana::text(&c, "mediaType") != target_media_type {
+                                continue;
+                            }
+                            let u = cinemana::text(&c, "url");
+                            if u.is_empty() || seen_urls.contains(&u) {
+                                continue;
+                            }
+                            let r = cinemana::text(&c, "seriesUrl");
+                            if !r.is_empty() && seen_roots.contains(&r) {
+                                continue;
+                            }
+                            let im = cinemana::text(&c, "imdbId");
+                            if !im.is_empty() && seen_imdb.contains(&im) {
+                                continue;
+                            }
+                            let tkey = cinemana::dedupe_key_title(&cinemana::text(&c, "title"));
+                            if !tkey.is_empty() && seen_titles.contains(&tkey) {
+                                continue;
+                            }
+                            seen_urls.insert(u);
+                            if !r.is_empty() {
+                                seen_roots.insert(r);
+                            }
+                            if !im.is_empty() {
+                                seen_imdb.insert(im);
+                            }
+                            if !tkey.is_empty() {
+                                seen_titles.insert(tkey);
+                            }
+                            let overlap = cinemana::extract_genres(&row)
+                                .into_iter()
+                                .filter(|g| target_genres.contains(&g.to_lowercase()))
+                                .count() as i32;
+                            let stars = cinemana::text(&c, "rating")
+                                .parse::<f32>()
+                                .unwrap_or(0.0);
+                            let score = overlap * 100 + (stars * 10.0) as i32;
+                            candidates.push((score, c));
+                        }
+                    }
+
+                    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+                    let items: Vec<Value> = candidates
+                        .into_iter()
+                        .take(14)
+                        .map(|(_, c)| c)
+                        .collect();
 
                     Ok(json!({
                         "results": items,

@@ -426,10 +426,17 @@ private fun SettingsRow(
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column {
-                Text(title, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        textDirection = androidx.compose.ui.text.style.TextDirection.Rtl
+                    )
+                )
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        textDirection = androidx.compose.ui.text.style.TextDirection.Rtl
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
