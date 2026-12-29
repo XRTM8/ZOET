@@ -514,33 +514,45 @@ fun SettingsSheet(
                                 ) {
                                     if (onSelectSubtitleSize != null) {
                                         val sizeLabels = listOf("صغير", "متوسط", "كبير")
-                                        TvSlidingSegmentedCapsule(
-                                            options = listOf(0, 1, 2),
-                                            selectedIndex = subtitleSizePreset.coerceIn(0, 2),
-                                            label = { sizeLabels[it] },
-                                            onSelect = { _, p -> onSelectSubtitleSize(p) },
-                                            style = CapsuleStyle.RAISED_DARK,
-                                            fillWidth = true,
-                                            horizontalPadding = 8.dp,
-                                            verticalPadding = 7.dp,
-                                            cornerRadius = 14.dp,
-                                            modifier = Modifier.weight(1.3f)
-                                        )
+                                        Column(modifier = Modifier.weight(1.25f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "الحجم",
+                                                style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                                color = ZoetTextSecondary
+                                            )
+                                            TvSlidingSegmentedCapsule(
+                                                options = listOf(0, 1, 2),
+                                                selectedIndex = subtitleSizePreset.coerceIn(0, 2),
+                                                label = { sizeLabels[it] },
+                                                onSelect = { _, p -> onSelectSubtitleSize(p) },
+                                                style = CapsuleStyle.RAISED_DARK,
+                                                fillWidth = true,
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 7.dp,
+                                                cornerRadius = 14.dp
+                                            )
+                                        }
                                     }
                                     if (onSelectSubtitlePosition != null) {
                                         val posLabels = listOf("عادي", "مرتفع")
-                                        TvSlidingSegmentedCapsule(
-                                            options = listOf(0, 1),
-                                            selectedIndex = subtitlePositionPreset.coerceIn(0, 1),
-                                            label = { posLabels[it] },
-                                            onSelect = { _, p -> onSelectSubtitlePosition(p) },
-                                            style = CapsuleStyle.RAISED_DARK,
-                                            fillWidth = true,
-                                            horizontalPadding = 8.dp,
-                                            verticalPadding = 7.dp,
-                                            cornerRadius = 14.dp,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "الموقع",
+                                                style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                                color = ZoetTextSecondary
+                                            )
+                                            TvSlidingSegmentedCapsule(
+                                                options = listOf(0, 1),
+                                                selectedIndex = subtitlePositionPreset.coerceIn(0, 1),
+                                                label = { posLabels[it] },
+                                                onSelect = { _, p -> onSelectSubtitlePosition(p) },
+                                                style = CapsuleStyle.RAISED_DARK,
+                                                fillWidth = true,
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 7.dp,
+                                                cornerRadius = 14.dp
+                                            )
+                                        }
                                     }
                                 }
                             }
