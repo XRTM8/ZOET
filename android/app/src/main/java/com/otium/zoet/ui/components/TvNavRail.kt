@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,11 +61,14 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.otium.zoet.ui.theme.ZoetBorder
+import com.otium.zoet.ui.theme.ZoetHairline
+import com.otium.zoet.ui.theme.ZoetHairlineStrong
 import com.otium.zoet.ui.theme.ZoetMotion
 import com.otium.zoet.ui.theme.ZoetRailSurface
 import com.otium.zoet.ui.theme.ZoetSurfaceRaised
 import com.otium.zoet.ui.theme.ZoetSurfaceSelected
 import com.otium.zoet.ui.theme.ZoetSurfaceVariant
+import com.otium.zoet.ui.theme.ZoetTextPrimary
 import com.otium.zoet.ui.theme.ZoetTextSecondary
 import com.otium.zoet.ui.theme.ZoetTextTertiary
 import kotlinx.coroutines.launch
@@ -114,7 +116,7 @@ fun TvNavRail(
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .width(178.dp)
+            .width(172.dp)
             .background(ZoetRailSurface)
     ) {
         Column(
@@ -125,7 +127,6 @@ fun TvNavRail(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                // Refined monochrome brand lockup
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -136,7 +137,7 @@ fun TvNavRail(
                             letterSpacing = 1.6.sp,
                             fontWeight = FontWeight.Black
                         ),
-                        color = Color.White
+                        color = ZoetTextPrimary
                     )
                     Spacer(modifier = Modifier.width(7.dp))
                     Surface(
@@ -157,9 +158,9 @@ fun TvNavRail(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-                // Primary tabs container with smoothly gliding vertical active capsule indicator
+                // Smoothly gliding Obsidian Frosted active capsule indicator
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
@@ -177,17 +178,16 @@ fun TvNavRail(
                                     cornerRadius = cr
                                 )
                                 drawRoundRect(
-                                    color = Color.White.copy(alpha = 0.14f),
+                                    color = ZoetHairlineStrong,
                                     topLeft = Offset(0f, y),
                                     size = Size(size.width, h),
                                     cornerRadius = cr,
                                     style = Stroke(width = 1.dp.toPx())
                                 )
-                                // Crisp vertical accent pill along the leading edge
                                 val barW = 3.dp.toPx()
-                                val barH = (h * 0.44f).coerceAtLeast(14.dp.toPx())
+                                val barH = (h * 0.42f).coerceAtLeast(14.dp.toPx())
                                 drawRoundRect(
-                                    color = Color.White,
+                                    color = ZoetTextPrimary,
                                     topLeft = Offset(5.dp.toPx(), y + (h - barH) / 2f),
                                     size = Size(barW, barH),
                                     cornerRadius = CornerRadius(barW / 2f, barW / 2f)
@@ -228,7 +228,7 @@ fun TvNavRail(
                         .fillMaxWidth()
                         .height(1.dp)
                         .padding(horizontal = 8.dp)
-                        .background(Color.White.copy(alpha = 0.06f))
+                        .background(ZoetHairline)
                 )
                 TvRailItem(
                     icon = if (hasUpdateBadge) Icons.Filled.Settings else Icons.Outlined.Settings,
@@ -242,12 +242,11 @@ fun TvNavRail(
             }
         }
 
-        // Crisp 1dp hairline divider separating the rail from the AMOLED stage
         Box(
             modifier = Modifier
                 .fillMaxHeight()
                 .width(1.dp)
-                .background(Color.White.copy(alpha = 0.07f))
+                .background(ZoetHairline)
         )
     }
 }
@@ -270,24 +269,22 @@ private fun TvRailItem(
         label = "railItemScale"
     )
     val contentColor by animateColorAsState(
-        targetValue = when {
-            selected || isFocused -> Color.White
-            else -> ZoetTextTertiary
-        },
-        animationSpec = ZoetMotion.colorTween(140),
+        targetValue = if (selected || isFocused) ZoetTextPrimary else ZoetTextTertiary,
+        animationSpec = ZoetMotion.colorTween(120),
         label = "railContentColor"
     )
     val focusBorderColor by animateColorAsState(
         targetValue = when {
-            isFocused -> Color.White
-            drawOwnSelectionBg && selected -> Color.White.copy(alpha = 0.25f)
+            isFocused -> ZoetTextPrimary
+            drawOwnSelectionBg && selected -> ZoetHairlineStrong
             else -> Color.Transparent
         },
-        animationSpec = ZoetMotion.colorTween(110),
+        animationSpec = ZoetMotion.colorTween(100),
         label = "railBorderColor"
     )
     val shape = RoundedCornerShape(14.dp)
 
+    // Single focus node: clickable() handles focus; no duplicate .focusable().
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier
@@ -299,7 +296,7 @@ private fun TvRailItem(
             .clip(shape)
             .background(
                 when {
-                    isFocused && !selected -> ZoetSurfaceVariant.copy(alpha = 0.9f)
+                    isFocused && !selected -> ZoetSurfaceVariant.copy(alpha = 0.92f)
                     drawOwnSelectionBg && selected -> ZoetSurfaceSelected
                     else -> Color.Transparent
                 }
@@ -313,7 +310,6 @@ private fun TvRailItem(
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
     ) {
@@ -337,7 +333,7 @@ private fun TvRailItem(
                             .background(ZoetRailSurface)
                             .padding(1.5.dp)
                             .clip(CircleShape)
-                            .background(Color.White)
+                            .background(ZoetTextPrimary)
                     )
                 }
             }

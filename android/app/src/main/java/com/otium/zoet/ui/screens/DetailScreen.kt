@@ -78,7 +78,7 @@ import com.otium.zoet.ui.DetailUiState
 import com.otium.zoet.ui.components.CapsuleStyle
 import com.otium.zoet.ui.components.EpisodeRow
 import com.otium.zoet.ui.components.TvDetailSkeleton
-import com.otium.zoet.ui.components.TvScrollableSlidingPills
+import com.otium.zoet.ui.components.TvFloatingHairlineTabs
 import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.components.tvFocusableItem
 import com.otium.zoet.ui.theme.ZoetBackground
@@ -193,31 +193,6 @@ fun DetailScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "رجوع",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    color = ZoetScrim,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .tvFocusableItem(
-                            shape = CircleShape,
-                            focusedScale = 1.08f,
-                            unfocusedBorderColor = ZoetBorder,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleFavourite(item)
-                            }
-                        )
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isFavourite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "المفضلة",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
@@ -487,13 +462,12 @@ fun DetailScreen(
                         if (seasons.size > 1) {
                             item(key = "seasons", contentType = "seasons") {
                                 val seasonIdx = seasons.indexOf(selectedSeason).coerceAtLeast(0)
-                                TvScrollableSlidingPills(
+                                TvFloatingHairlineTabs(
                                     options = seasons,
                                     selectedIndex = seasonIdx,
                                     label = { "الموسم $it" },
                                     onSelect = { _, s -> selectedSeason = s },
-                                    style = CapsuleStyle.SOLID_LIGHT,
-                                    contentPadding = PaddingValues(0.dp),
+                                    scrollable = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 4.dp)
@@ -663,7 +637,6 @@ private fun SimilarPosterCard(
             .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
             .width(126.dp)
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
     ) {
         Box(

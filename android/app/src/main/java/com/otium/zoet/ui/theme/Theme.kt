@@ -21,25 +21,27 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// True AMOLED cinema monochrome surface ladder — single disciplined white accent.
-val ZoetBackground = Color(0xFF000000)
-val ZoetRailSurface = Color(0xFF070709)
-val ZoetSurface = Color(0xFF0D0D10)
-val ZoetSurfaceRaised = Color(0xFF15151A)
-val ZoetSurfaceVariant = Color(0xFF1A1A20)
-val ZoetSurfaceSelected = Color(0xFF24242C)
-val ZoetBorder = Color(0xFF22222A)
-val ZoetBorderStrong = Color(0xFF343440)
+// Neutral Obsidian palette (R == G == B on neutrals — zero blue/purple cast on VA/LCD TVs).
+val ZoetVideoBackground = Color(0xFF000000)
+val ZoetBackground = Color(0xFF050505)
+val ZoetRailSurface = Color(0xFF0B0B0B)
+val ZoetSurface = Color(0xFF0B0B0B)
+val ZoetSurfaceRaised = Color(0xFF131313)
+val ZoetSurfaceVariant = Color(0xFF1B1B1B)
+val ZoetSurfaceSelected = Color(0xFF222222)
+val ZoetBorder = Color(0xFF262626)
+val ZoetBorderStrong = Color(0xFF2E2E2E)
 val ZoetHairline = Color(0x14FFFFFF)
+val ZoetHairlineStrong = Color(0x1FFFFFFF)
 
-val ZoetPrimary = Color(0xFFFFFFFF)
-val ZoetOnPrimary = Color(0xFF000000)
-val ZoetTextPrimary = Color(0xFFF5F5F7)
-val ZoetTextSecondary = Color(0xFF9C9CA6)
-val ZoetTextTertiary = Color(0xFF70707A)
-val ZoetScrim = Color(0xC2000000)
-val ZoetRatingStar = Color(0xFFE5C158)
-val ZoetError = Color(0xFFFF453A)
+val ZoetPrimary = Color(0xFFF2F2F0)
+val ZoetOnPrimary = Color(0xFF050505)
+val ZoetTextPrimary = Color(0xFFF2F2F0)
+val ZoetTextSecondary = Color(0xFF9A9A9A)
+val ZoetTextTertiary = Color(0xFF6E6E6E)
+val ZoetScrim = Color(0xCC000000)
+val ZoetRatingStar = Color(0xFFE0B45B)
+val ZoetError = Color(0xFFF05B52)
 
 private val ZoetColorScheme = darkColorScheme(
     primary = ZoetPrimary,
@@ -60,52 +62,47 @@ private val ZoetColorScheme = darkColorScheme(
     onError = Color.White
 )
 
-// Tuned 10-foot Android TV typography hierarchy for crisp legibility across a living room.
+// Tuned 10-foot Android TV typography hierarchy.
+// IMPORTANT: Never hardcode `color = ...` on Typography styles so Material3 LocalContentColor
+// works properly on buttons, chips, and surfaces (avoids white-on-white text).
 val ZoetTypography = Typography(
     headlineSmall = TextStyle(
         fontSize = 26.sp,
         lineHeight = 32.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.4).sp,
-        color = ZoetTextPrimary
+        letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
         fontSize = 22.sp,
         lineHeight = 28.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
-        color = ZoetTextPrimary
+        letterSpacing = (-0.3).sp
     ),
     titleMedium = TextStyle(
         fontSize = 18.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.1).sp,
-        color = ZoetTextPrimary
+        letterSpacing = (-0.1).sp
     ),
     titleSmall = TextStyle(
         fontSize = 15.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = ZoetTextPrimary
+        fontWeight = FontWeight.SemiBold
     ),
     bodyLarge = TextStyle(
         fontSize = 16.sp,
         lineHeight = 24.sp,
-        fontWeight = FontWeight.Normal,
-        color = ZoetTextPrimary
+        fontWeight = FontWeight.Normal
     ),
     bodyMedium = TextStyle(
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.Medium,
-        color = ZoetTextPrimary
+        fontWeight = FontWeight.Medium
     ),
     bodySmall = TextStyle(
         fontSize = 13.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal,
-        color = ZoetTextSecondary
+        fontWeight = FontWeight.Normal
     ),
     labelLarge = TextStyle(
         fontSize = 14.sp,
@@ -129,21 +126,21 @@ val ZoetTypography = Typography(
 
 object ZoetMotion {
     fun capsuleSpringFloat() = spring<Float>(
-        dampingRatio = 0.78f,
+        dampingRatio = 0.80f,
         stiffness = 420f
     )
 
     fun railCapsuleSpringFloat() = spring<Float>(
-        dampingRatio = 0.80f,
+        dampingRatio = 0.82f,
         stiffness = 380f
     )
 
     fun focusSpringFloat() = spring<Float>(
-        dampingRatio = 0.84f,
+        dampingRatio = 0.85f,
         stiffness = 560f
     )
 
-    fun colorTween(durationMs: Int = 140) = tween<Color>(
+    fun colorTween(durationMs: Int = 130) = tween<Color>(
         durationMillis = durationMs,
         easing = FastOutSlowInEasing
     )

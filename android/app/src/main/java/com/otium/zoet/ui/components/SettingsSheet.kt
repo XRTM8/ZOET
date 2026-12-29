@@ -616,12 +616,32 @@ fun SettingsSheet(
                         }
                         val crash = lastCrash
                         if (crash != null) {
+                            var showDiagnostics by remember { mutableStateOf(false) }
                             HorizontalDivider(color = ZoetBorder)
                             SettingsRow(
                                 icon = Icons.Default.BugReport,
-                                title = "نسخ تقرير آخر خطأ",
-                                subtitle = crash.lines().firstOrNull().orEmpty().take(64),
+                                title = "تشخيص المشاكل",
+                                subtitle = if (showDiagnostics) crash.lines().firstOrNull().orEmpty().take(72) else "يتوفر تقرير تقني للمساعدة في الإصلاح",
                                 trailing = {
+                                    TextButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(crash))
+                                            statusMessage = "تم نسخ تقرير الخطأ"
+                                        },
+                                        modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
+                                    ) {
+                                        Text("نسخ", color = Color(0xFFE0B45B))
+                                    }
+                                },
+                                onClick = { showDiagnostics = !showDiagnostics }
+                            )
+                            if (showDiagnostics) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
                                     TextButton(
                                         onClick = {
                                             CrashLog.clear(context)
@@ -630,14 +650,10 @@ fun SettingsSheet(
                                         },
                                         modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
                                     ) {
-                                        Text("مسح", color = ZoetTextSecondary)
+                                        Text("مسح التقرير", color = ZoetError)
                                     }
-                                },
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(crash))
-                                    statusMessage = "تم نسخ تقرير الخطأ"
                                 }
-                            )
+                            }
                         }
                     }
                 }

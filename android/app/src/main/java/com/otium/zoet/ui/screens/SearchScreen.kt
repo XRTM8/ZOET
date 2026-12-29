@@ -313,7 +313,7 @@ fun SearchScreen(
         }
 
         when {
-            browsingCategory && activeCategory != null -> {
+            browsingCategory -> {
                 val catKindIdx = CATEGORY_KINDS.indexOfFirst { it.first == state.categoryKind }.coerceAtLeast(0)
                 Row(
                     modifier = Modifier
@@ -727,97 +727,36 @@ private fun TvMinimalPatternCategoryCard(
         modifier = Modifier
             .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
             .fillMaxWidth()
-            .height(94.dp)
+            .height(88.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(shape)
-            .border(BorderStroke(if (isFocused) 2.25.dp else 1.dp, borderColor), shape)
+            .border(BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor), shape)
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        if (isFocused) ZoetSurfaceSelected else Color(0xFF101014),
-                        accentTint
+                        if (isFocused) Color(0xFF242424) else Color(0xFF151515),
+                        if (isFocused) Color(0xFF1C1C1C) else Color(0xFF0E0E0E)
                     )
                 )
             )
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = Color.White.copy(alpha = if (isFocused) 0.09f else 0.055f)
-            val dot = Color.White.copy(alpha = if (isFocused) 0.11f else 0.07f)
-            when (patternType) {
-                0 -> {
-                    val step = 18.dp.toPx()
-                    var x = -size.height
-                    while (x < size.width + size.height) {
-                        drawLine(
-                            color = stroke,
-                            start = Offset(x, size.height),
-                            end = Offset(x + size.height, 0f),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        x += step
-                    }
-                }
-                1 -> {
-                    val center = Offset(size.width * 0.85f, size.height * 0.2f)
-                    listOf(28f, 52f, 76f, 100f).forEach { r ->
-                        drawCircle(
-                            color = stroke,
-                            radius = r.dp.toPx(),
-                            center = center,
-                            style = Stroke(width = 1.dp.toPx())
-                        )
-                    }
-                }
-                2 -> {
-                    val step = 16.dp.toPx()
-                    val radius = 1.15.dp.toPx()
-                    var y = step / 2f
-                    while (y < size.height) {
-                        var x = step / 2f
-                        while (x < size.width) {
-                            drawCircle(color = dot, radius = radius, center = Offset(x, y))
-                            x += step
-                        }
-                        y += step
-                    }
-                }
-                else -> {
-                    val w = size.width * 0.34f
-                    val h = size.height * 0.68f
-                    drawRect(
-                        color = stroke,
-                        topLeft = Offset(size.width - w - 10.dp.toPx(), -14.dp.toPx()),
-                        size = Size(w, h),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                    drawRect(
-                        color = stroke,
-                        topLeft = Offset(size.width - w * 0.72f - 28.dp.toPx(), 10.dp.toPx()),
-                        size = Size(w * 0.72f, h * 0.75f),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                }
-            }
-        }
-
         Text(
             text = category.name,
             style = MaterialTheme.typography.titleMedium.copy(
                 textDirection = TextDirection.Rtl
             ),
             fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
-            color = if (isFocused) Color.White else Color(0xFFEEEEF2),
+            color = if (isFocused) Color.White else Color(0xFFF2F2F0),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .align(Alignment.Center)
+                .padding(horizontal = 16.dp)
         )
     }
 }

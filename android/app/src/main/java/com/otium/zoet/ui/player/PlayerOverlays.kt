@@ -477,15 +477,21 @@ private fun TvPrimaryPlayButton(
                 }
             )
             .clip(CircleShape)
-            .background(Color.White)
+            .background(Color(0xFF0C0C0C).copy(alpha = 0.68f))
+            .border(
+                BorderStroke(
+                    width = if (isFocused) 2.5.dp else 1.dp,
+                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.22f)
+                ),
+                CircleShape
+            )
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
     ) {
         Icon(
             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
             contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
-            tint = Color.Black,
+            tint = Color.White,
             modifier = Modifier.size(34.dp)
         )
     }
@@ -531,7 +537,6 @@ private fun TvGhostIconButton(
                 else Modifier
             )
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
     ) {
         Icon(
@@ -588,7 +593,6 @@ private fun TvGhostActionPill(
                 else Modifier
             )
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
@@ -942,7 +946,9 @@ fun PlayerOptionsSheet(
                                         .takeIf { it == "HLS" || it == "MP4" }.orEmpty()
                                     SheetOptionRow(
                                         label = label,
-                                        subtitle = source.server.takeIf { it.isNotBlank() },
+                                        subtitle = source.server.takeUnless {
+                                            it.isBlank() || it.equals("cinemana", ignoreCase = true)
+                                        },
                                         badge = if (is4k) "4K" else kindTag.ifBlank { null },
                                         selected = isSelected,
                                         onClick = { onSelectStream(idx, source) }
@@ -1255,14 +1261,14 @@ private fun SheetOptionRow(
     var isFocused by remember { mutableStateOf(false) }
     val bg by animateColorAsState(
         targetValue = when {
-            selected -> Color.White
-            isFocused -> ZoetSurfaceSelected
+            isFocused -> Color(0xFF2E2E2E)
+            selected -> Color(0xFF242424)
             else -> ZoetSurfaceRaised
         },
         animationSpec = ZoetMotion.colorTween(110),
         label = "sheetOptBg"
     )
-    val fg = if (selected) Color.Black else Color.White
+    val fg = Color(0xFFF2F2F0)
     val shape = RoundedCornerShape(13.dp)
 
     Surface(
@@ -1273,7 +1279,7 @@ private fun SheetOptionRow(
             .tvFocusableItem(
                 shape = shape,
                 focusedScale = 1.02f,
-                unfocusedBorderColor = if (selected) Color.Transparent else ZoetHairline,
+                unfocusedBorderColor = if (selected) Color.White.copy(alpha = 0.24f) else ZoetHairline,
                 onFocusedChanged = { isFocused = it },
                 onClick = onClick
             )
@@ -1322,7 +1328,7 @@ private fun SheetOptionRow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.12f))
+                            .background(Color.White.copy(alpha = if (selected) 0.16f else 0.10f))
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -1337,7 +1343,7 @@ private fun SheetOptionRow(
                     Icon(
                         Icons.Default.Check,
                         contentDescription = null,
-                        tint = Color.Black,
+                        tint = Color(0xFFE0B45B),
                         modifier = Modifier.size(18.dp)
                     )
                 }

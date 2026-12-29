@@ -6,9 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,7 +22,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.otium.zoet.ui.theme.ZoetMotion
+import com.otium.zoet.ui.theme.ZoetTextPrimary
 
+/**
+ * Single-focus-node TV interactive modifier.
+ * IMPORTANT: `combinedClickable` already creates a focus target internally, so do NOT add `.focusable()`
+ * alongside it (which would create a duplicate focus node requiring two D-pad presses!).
+ * `onFocusChanged` sits before `combinedClickable` so it observes the single focus node immediately.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.tvFocusableItem(
     shape: Shape = RoundedCornerShape(14.dp),
@@ -44,11 +49,11 @@ fun Modifier.tvFocusableItem(
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "tvFocusScale"
     )
-    val primaryColor = focusedBorderColor ?: MaterialTheme.colorScheme.primary
+    val primaryColor = focusedBorderColor ?: ZoetTextPrimary
     val targetBorderColor = if (isFocused) primaryColor else unfocusedBorderColor
     val animatedBorderColor by animateColorAsState(
         targetValue = targetBorderColor,
-        animationSpec = ZoetMotion.colorTween(110),
+        animationSpec = ZoetMotion.colorTween(100),
         label = "tvFocusBorder"
     )
     val borderWidth = if (isFocused) focusedBorderWidth else unfocusedBorderWidth
@@ -72,7 +77,6 @@ fun Modifier.tvFocusableItem(
                 onFocusedChanged?.invoke(focused)
             }
         }
-        .focusable()
         .combinedClickable(
             onClick = onClick,
             onLongClick = onLongClick
@@ -81,10 +85,7 @@ fun Modifier.tvFocusableItem(
 
 /**
  * Adds a crisp animated TV focus ring + damped GPU scale around standard interactive Material3 controls
- * (such as Button, OutlinedButton, TextButton, IconButton, OutlinedTextField) without duplicating click handlers.
- *
- * When [darkGapRing] is true, adds a thin black separator ring inside the outer white focus border so the D-pad
- * cursor stays unmistakably visible even when focusing a solid white selected pill or primary button.
+ * (such as Button, OutlinedButton, TextButton, IconButton, OutlinedTextField) without adding a second focus node.
  */
 fun Modifier.tvFocusRing(
     shape: Shape = RoundedCornerShape(20.dp),
@@ -103,11 +104,11 @@ fun Modifier.tvFocusRing(
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "tvFocusRingScale"
     )
-    val primaryColor = focusedBorderColor ?: MaterialTheme.colorScheme.primary
+    val primaryColor = focusedBorderColor ?: ZoetTextPrimary
     val targetBorderColor = if (isFocused) primaryColor else unfocusedBorderColor
     val animatedBorderColor by animateColorAsState(
         targetValue = targetBorderColor,
-        animationSpec = ZoetMotion.colorTween(110),
+        animationSpec = ZoetMotion.colorTween(100),
         label = "tvFocusRingBorder"
     )
     val borderWidth = if (isFocused) focusedBorderWidth else unfocusedBorderWidth

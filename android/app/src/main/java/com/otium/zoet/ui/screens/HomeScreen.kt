@@ -65,9 +65,8 @@ import com.otium.zoet.ui.components.CapsuleStyle
 import com.otium.zoet.ui.components.PosterCard
 import com.otium.zoet.ui.components.QuickActionSheet
 import com.otium.zoet.ui.components.ResumeWatchPill
+import com.otium.zoet.ui.components.TvFloatingHairlineTabs
 import com.otium.zoet.ui.components.TvPosterGridSkeleton
-import com.otium.zoet.ui.components.TvScrollableSlidingPills
-import com.otium.zoet.ui.components.TvSlidingSegmentedCapsule
 import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.components.tvFocusableItem
 import com.otium.zoet.ui.theme.ZoetBorder
@@ -80,8 +79,8 @@ import kotlinx.coroutines.launch
 
 private val HOME_KINDS = listOf("series" to "المسلسلات", "movies" to "الأفلام")
 private val HOME_SORTS = listOf(
-    "desc" to "الأحدث إضافة",
-    "r_desc" to "الأحدث إصداراً",
+    "desc" to "الأحدث",
+    "r_desc" to "الإصدار",
     "views_desc" to "الأكثر مشاهدة",
     "stars_desc" to "الأعلى تقييماً"
 )
@@ -141,66 +140,101 @@ fun HomeScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top editorial header bar: sliding Series/Movies capsule + Refresh capsule
+            // Single clean top row: Floating Hairline kind tabs + compact Sort trigger + icon Refresh
+            var sortMenuExpanded by remember { mutableStateOf(false) }
+            val currentSortLabel = HOME_SORTS.getOrNull(selectedSortIdx)?.second ?: "الأحدث"
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TvSlidingSegmentedCapsule(
+                TvFloatingHairlineTabs(
                     options = HOME_KINDS,
                     selectedIndex = selectedKindIdx,
                     label = { it.second },
                     onSelect = { _, pair -> onSwitchKind(pair.first) },
-                    style = CapsuleStyle.SOLID_LIGHT,
-                    horizontalPadding = 20.dp,
+                    horizontalPadding = 14.dp,
                     verticalPadding = 8.dp
                 )
 
-                Surface(
-                    color = ZoetSurface,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.tvFocusableItem(
-                        shape = RoundedCornerShape(20.dp),
-                        focusedScale = 1.04f,
-                        unfocusedBorderColor = ZoetBorder,
-                        onClick = onRetry
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Box {
+                        Surface(
+                            color = ZoetSurface,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.tvFocusableItem(
+                                shape = RoundedCornerShape(18.dp),
+                                focusedScale = 1.04f,
+                                unfocusedBorderColor = ZoetBorder,
+                                onClick = { sortMenuExpanded = true }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "$currentSortLabel ▾",
+                                    style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Rtl),
+                                    color = Color(0xFFF2F2F0)
+                                )
+                            }
+                        }
+                        androidx.compose.material3.DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                            modifier = Modifier.background(ZoetSurfaceRaised)
+                        ) {
+                            HOME_SORTS.forEach { (code, label) ->
+                                val active = code == state.selectedSort
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (active) "✓  $label" else label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Rtl),
+                                            color = if (active) Color(0xFFE0B45B) else Color(0xFFF2F2F0),
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        onSelectSort(code)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = ZoetSurface,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.tvFocusableItem(
+                            shape = RoundedCornerShape(18.dp),
+                            focusedScale = 1.05f,
+                            unfocusedBorderColor = ZoetBorder,
+                            onClick = onRetry
+                        )
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "تحديث",
-                            tint = ZoetTextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "تحديث",
-                            style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Rtl),
-                            color = ZoetTextSecondary
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "تحديث",
+                                tint = ZoetTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
-
-            // Sliding sort pills strip
-            TvScrollableSlidingPills(
-                options = HOME_SORTS,
-                selectedIndex = selectedSortIdx,
-                label = { it.second },
-                onSelect = { _, pair -> onSelectSort(pair.first) },
-                style = CapsuleStyle.RAISED_DARK,
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            )
 
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
@@ -274,7 +308,7 @@ fun HomeScreen(
                         val recentHistory = remember(history) { history.take(4) }
                         LazyVerticalGrid(
                             state = gridState,
-                            columns = GridCells.Adaptive(minSize = 165.dp),
+                            columns = GridCells.Fixed(5),
                             contentPadding = PaddingValues(
                                 start = 24.dp,
                                 end = 24.dp,

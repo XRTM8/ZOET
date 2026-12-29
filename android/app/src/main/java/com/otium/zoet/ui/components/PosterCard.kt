@@ -106,7 +106,6 @@ fun PosterCard(
         modifier = modifier
             .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = if (onLongClick != null) {
