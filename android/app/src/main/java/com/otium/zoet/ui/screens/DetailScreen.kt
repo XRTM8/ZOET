@@ -128,7 +128,7 @@ fun DetailScreen(
             .fillMaxSize()
             .background(ZoetBackground)
     ) {
-        // Lightweight scrimmed ambient backdrop wash (zero RenderEffect blur for fast TV compositing)
+        // Ambient cinema backdrop wash fading smoothly into Neutral Obsidian
         if (backdropUrl.isNotBlank()) {
             AsyncImage(
                 model = backdropUrl,
@@ -136,18 +136,18 @@ fun DetailScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(420.dp)
-                    .alpha(0.18f)
+                    .height(460.dp)
+                    .alpha(0.28f)
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(420.dp)
+                    .height(460.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Black.copy(alpha = 0.72f),
+                                Color(0xFF050505).copy(alpha = 0.25f),
+                                Color(0xFF050505).copy(alpha = 0.68f),
                                 ZoetBackground
                             )
                         )
@@ -156,13 +156,13 @@ fun DetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(420.dp)
+                    .height(460.dp)
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                ZoetBackground.copy(alpha = 0.85f),
+                                ZoetBackground.copy(alpha = 0.88f),
                                 Color.Transparent,
-                                ZoetBackground.copy(alpha = 0.65f)
+                                ZoetBackground.copy(alpha = 0.70f)
                             )
                         )
                     )
@@ -529,13 +529,29 @@ fun DetailScreen(
                                     }
                                 }
                             }
-                            items(visibleEpisodes, key = { "ep:${it.url}" }, contentType = { "episode" }) { ep ->
-                                EpisodeRow(
-                                    episode = ep,
-                                    progress = episodeProgress[ep.url] ?: 0f,
-                                    isCurrent = ep.number == lastWatchedEpisode,
-                                    onClick = { onPlayEpisode(item, ep) }
-                                )
+                            items(
+                                visibleEpisodes.chunked(2),
+                                key = { pair -> "ep_pair:${pair.first().url}" },
+                                contentType = { "episode_pair" }
+                            ) { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    pair.forEach { ep ->
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            EpisodeRow(
+                                                episode = ep,
+                                                progress = episodeProgress[ep.url] ?: 0f,
+                                                isCurrent = ep.number == lastWatchedEpisode,
+                                                onClick = { onPlayEpisode(item, ep) }
+                                            )
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
 
