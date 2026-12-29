@@ -1,7 +1,8 @@
 //! Hardened read-only HTTP host for the same engine bundled in Android.
 //! Deliberately binds loopback by default; set ZOET_BIND for an explicit reverse-proxied deployment.
 
-use otium_core::{engine, runtime};
+use otium_core::{engine, runtime, security::is_valid_header_value};
+use serde_json::json;
 use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
@@ -101,8 +102,13 @@ fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
         502 => "Bad Gateway",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "Error",
     }
 }
@@ -116,18 +122,44 @@ fn headers(
 ) -> std::io::Result<()> {
     write!(
         socket,
-        "HTTP/1.1 {status} {}\r\nContent-Type: {mime}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: SAMEORIGIN\r\n",
+        "HTTP/1.1 {status} {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: SAMEORIGIN\r\n",
         reason(status)
     )?;
-    if let Some(length) = length {
-        write!(socket, "Content-Length: {length}\r\n")?;
+    if status != 204 {
+        write!(socket, "Content-Type: {mime}\r\n")?;
+    }
+    let has_content_length = extra
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-length"));
+    if status != 204 && !has_content_length {
+        if let Some(length) = length {
+            write!(socket, "Content-Length: {length}\r\n")?;
+        }
     }
     for (key, value) in extra {
-        if !key.contains(['\r', '\n']) && !value.contains(['\r', '\n']) {
+        if !key.is_empty() && is_valid_header_value(key) && is_valid_header_value(value) {
             write!(socket, "{key}: {value}\r\n")?;
         }
     }
     write!(socket, "\r\n")
+}
+
+fn json_error(
+    socket: &mut TcpStream,
+    status: u16,
+    message: &str,
+    head: bool,
+    allowed_origin: Option<&str>,
+) -> std::io::Result<()> {
+    let body = json!({ "error": message, "isSuccess": false }).to_string();
+    bytes(
+        socket,
+        status,
+        "application/json; charset=utf-8",
+        body.as_bytes(),
+        head,
+        allowed_origin,
+    )
 }
 
 fn bytes(
@@ -157,29 +189,40 @@ fn serve(socket: &mut TcpStream, public: &Path, allowed_origins: &[String]) -> s
     let mut line = String::new();
     reader.by_ref().take(8193).read_line(&mut line)?;
     if line.len() > 8192 {
-        return bytes(socket, 400, "text/plain", b"Request too large", false, None);
+        return bytes(socket, 413, "text/plain", b"Request too large", false, None);
     }
     let parts: Vec<_> = line.split_whitespace().collect();
-    if parts.len() != 3 {
+    if parts.len() != 3 || !parts[2].starts_with("HTTP/1.") {
         return bytes(socket, 400, "text/plain", b"Invalid request", false, None);
     }
     let (method, target) = (parts[0].to_owned(), parts[1].to_owned());
+    let path = target.split('?').next().unwrap_or("/").to_owned();
     let head = method == "HEAD";
     if !["GET", "HEAD", "OPTIONS"].contains(&method.as_str()) {
-        return bytes(socket, 405, "text/plain", b"Read-only API", head, None);
+        return if path.starts_with("/api/") {
+            json_error(socket, 405, "Read-only API", head, None)
+        } else {
+            bytes(socket, 405, "text/plain", b"Read-only API", head, None)
+        };
     }
     let mut range = None;
     let mut req_origin = None;
     let mut total = line.len();
+    let mut header_count = 0usize;
     loop {
         line.clear();
         reader.by_ref().take(8193).read_line(&mut line)?;
-        total += line.len();
-        if total > 32768 || line.len() > 8192 {
-            return bytes(socket, 400, "text/plain", b"Request too large", head, None);
-        }
-        if line == "\r\n" || line == "\n" || line.is_empty() {
+        if line.is_empty() || line == "\r\n" || line == "\n" {
             break;
+        }
+        header_count += 1;
+        total += line.len();
+        if header_count > 100 || total > 32768 || line.len() > 8192 {
+            return if path.starts_with("/api/") {
+                json_error(socket, 400, "Request too large", head, None)
+            } else {
+                bytes(socket, 400, "text/plain", b"Request too large", head, None)
+            };
         }
         if let Some((key, value)) = line.split_once(':') {
             if key.eq_ignore_ascii_case("range") {
@@ -200,9 +243,8 @@ fn serve(socket: &mut TcpStream, public: &Path, allowed_origins: &[String]) -> s
         if let Some(origin) = allowed_origin {
             extra.push(("Access-Control-Allow-Origin".into(), origin.into()));
         }
-        return headers(socket, 204, "text/plain", Some(0), &extra);
+        return headers(socket, 204, "text/plain", None, &extra);
     }
-    let path = target.split('?').next().unwrap_or("/");
     if path == "/api/media" || path == "/api/cinemana/subtitle" {
         let response = runtime().block_on(engine().open(&target, range.as_deref()));
         return match response {
@@ -246,7 +288,20 @@ fn serve(socket: &mut TcpStream, public: &Path, allowed_origins: &[String]) -> s
         .next()
         .map(|(_, v)| v.into_owned())
         .unwrap_or_default();
+    if decoded.contains('\0') || decoded.contains('\\') {
+        return bytes(socket, 400, "text/plain", b"Invalid path", head, None);
+    }
     let rel = decoded.trim_start_matches('/');
+    if Path::new(rel).components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    }) {
+        return bytes(socket, 403, "text/plain", b"Forbidden", head, None);
+    }
     let candidate = public.join(rel);
     let candidate = if candidate.is_dir() {
         candidate.join("index.html")

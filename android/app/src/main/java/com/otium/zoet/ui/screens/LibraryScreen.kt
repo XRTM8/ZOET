@@ -1,6 +1,12 @@
 package com.otium.zoet.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,16 +44,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.data.HistoryEntry
+import com.otium.zoet.data.WatchProgress
+import com.otium.zoet.ui.components.CapsuleStyle
 import com.otium.zoet.ui.components.PosterCard
 import com.otium.zoet.ui.components.QuickActionSheet
+import com.otium.zoet.ui.components.TvSlidingSegmentedCapsule
 import com.otium.zoet.ui.components.tvFocusRing
-import com.otium.zoet.ui.components.tvFocusableItem
-import com.otium.zoet.ui.theme.ZoetBorder
-import com.otium.zoet.ui.theme.ZoetSurface
-import com.otium.zoet.ui.theme.ZoetSurfaceVariant
+import com.otium.zoet.ui.theme.ZoetTextSecondary
+import com.otium.zoet.ui.util.ZoetBidi
+
+private val LIBRARY_TABS = listOf("history" to "السجل", "favourites" to "المفضلة")
 
 @Composable
 fun LibraryScreen(
@@ -60,6 +70,7 @@ fun LibraryScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var quickActionItem by remember { mutableStateOf<Pair<CatalogueItem, Boolean>?>(null) }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -71,80 +82,129 @@ fun LibraryScreen(
         ) {
             Text(
                 text = "المكتبة",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.headlineSmall.copy(textDirection = TextDirection.Rtl),
+                color = Color.White
             )
 
-            Surface(
-                color = ZoetSurface,
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, ZoetBorder)
-            ) {
-                Row(modifier = Modifier.padding(4.dp)) {
-                    LibrarySegmentTab("السجل", selectedTab == 0) { selectedTab = 0 }
-                    LibrarySegmentTab("المفضلة", selectedTab == 1) { selectedTab = 1 }
-                }
-            }
+            TvSlidingSegmentedCapsule(
+                options = LIBRARY_TABS,
+                selectedIndex = selectedTab,
+                label = { it.second },
+                icon = { (id, _) -> if (id == "history") Icons.Default.History else Icons.Default.Bookmarks },
+                count = { (id, _) -> if (id == "history") history.size else favourites.size },
+                onSelect = { idx, _ -> selectedTab = idx },
+                style = CapsuleStyle.SOLID_LIGHT,
+                horizontalPadding = 16.dp,
+                verticalPadding = 8.dp
+            )
         }
 
-        val itemsToShow = if (selectedTab == 0) {
-            history.map {
-                CatalogueItem(
-                    id = it.id,
-                    title = it.title,
-                    poster = it.poster,
-                    url = it.url,
-                    kind = it.kind
-                )
-            }
-        } else {
-            favourites
-        }
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                val dir = if (targetState > initialState) 1 else -1
+                (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { it / 16 * dir })
+                    .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(150)) { -it / 16 * dir })
+            },
+            label = "libraryTabContent",
+            modifier = Modifier.fillMaxSize()
+        ) { tab ->
+            val isHistory = tab == 0
+            val isEmpty = if (isHistory) history.isEmpty() else favourites.isEmpty()
 
-        if (itemsToShow.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = if (selectedTab == 0) Icons.Default.History else Icons.Default.Bookmarks,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (selectedTab == 0) "سجل المشاهدة فارغ" else "المفضلة فارغة",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedButton(
-                        onClick = onExploreHome,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp))
+            if (isEmpty) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("استكشف الرئيسية")
+                        Icon(
+                            imageVector = if (isHistory) Icons.Default.History else Icons.Default.Bookmarks,
+                            contentDescription = null,
+                            tint = ZoetTextSecondary.copy(alpha = 0.45f),
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = if (isHistory) "سجل المشاهدة فارغ" else "المفضلة فارغة",
+                            style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Rtl),
+                            color = ZoetTextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(
+                            onClick = onExploreHome,
+                            shape = RoundedCornerShape(22.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(22.dp), darkGapRing = true)
+                        ) {
+                            Text("استكشف الرئيسية", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 165.dp),
-                contentPadding = PaddingValues(
-                    start = 24.dp,
-                    end = 24.dp,
-                    top = 6.dp,
-                    bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                ),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(itemsToShow, key = { it.url }) { item ->
-                    PosterCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        onLongClick = { quickActionItem = item to (selectedTab == 1) }
-                    )
+            } else if (isHistory) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 165.dp),
+                    contentPadding = PaddingValues(
+                        start = 24.dp,
+                        end = 24.dp,
+                        top = 10.dp,
+                        bottom = 32.dp + navBottom
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(history, key = { "hist:${it.url}" }, contentType = { "poster" }) { entry ->
+                        val item = remember(entry) {
+                            CatalogueItem(
+                                id = entry.id,
+                                title = entry.title,
+                                poster = entry.poster,
+                                url = entry.url,
+                                kind = entry.kind
+                            )
+                        }
+                        val progress = WatchProgress.ratio(entry.positionMs, entry.durationMs)
+                        val badge = if (entry.episodeNumber > 0) "ح ${entry.episodeNumber}" else null
+                        val subtitle = when {
+                            entry.durationMs > 0L && entry.positionMs in 1L until entry.durationMs ->
+                                "متبقي ${ZoetBidi.formatTimeMs((entry.durationMs - entry.positionMs).coerceAtLeast(0L))}"
+                            entry.positionMs > 0L -> ZoetBidi.formatTimeMs(entry.positionMs)
+                            else -> ""
+                        }
+                        PosterCard(
+                            item = item,
+                            progress = progress,
+                            badgeOverride = badge,
+                            subtitleOverride = subtitle.ifEmpty { null },
+                            onClick = { onItemClick(item) },
+                            // Fixed inverted tab bug: History is tab 0, Favourites is tab 1.
+                            onLongClick = { quickActionItem = item to true }
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 165.dp),
+                    contentPadding = PaddingValues(
+                        start = 24.dp,
+                        end = 24.dp,
+                        top = 10.dp,
+                        bottom = 32.dp + navBottom
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(favourites, key = { "fav:${it.url}" }, contentType = { "poster" }) { item ->
+                        PosterCard(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            onLongClick = { quickActionItem = item to false }
+                        )
+                    }
                 }
             }
         }
@@ -158,27 +218,6 @@ fun LibraryScreen(
             onToggleFavourite = { onToggleFavourite(item) },
             onRemoveHistory = { onRemoveHistory(item.url) },
             onDismiss = { quickActionItem = null }
-        )
-    }
-}
-
-@Composable
-private fun LibrarySegmentTab(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        color = if (selected) ZoetSurfaceVariant else Color.Transparent,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.tvFocusableItem(
-            shape = RoundedCornerShape(20.dp),
-            focusedScale = 1.03f,
-            onClick = onClick
-        )
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
         )
     }
 }

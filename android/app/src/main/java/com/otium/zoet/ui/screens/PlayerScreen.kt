@@ -5,16 +5,19 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +44,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
@@ -48,23 +53,30 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.otium.zoet.data.EpisodeItem
 import com.otium.zoet.data.IntroRange
 import com.otium.zoet.data.StreamSource
 import com.otium.zoet.data.SubtitleTrack
-import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.player.EpisodesSelectionSheet
 import com.otium.zoet.ui.player.ExoPlayerFactory
 import com.otium.zoet.ui.player.NextEpisodeOverlay
 import com.otium.zoet.ui.player.PlaybackRecovery
 import com.otium.zoet.ui.player.PlayerBottomBar
+import com.otium.zoet.ui.player.PlayerCenterTransport
+import com.otium.zoet.ui.player.PlayerErrorOverlay
+import com.otium.zoet.ui.player.PlayerOptionsSheet
+import com.otium.zoet.ui.player.PlayerOptionsTab
 import com.otium.zoet.ui.player.PlayerSystemUi
 import com.otium.zoet.ui.player.PlayerTopBar
-import com.otium.zoet.ui.player.QualitySelectionSheet
+import com.otium.zoet.ui.player.SkipIntroCapsule
 import com.otium.zoet.ui.player.SubtitleController
-import com.otium.zoet.ui.player.SubtitleSelectionSheet
+import com.otium.zoet.ui.theme.ZoetBorderStrong
+import com.otium.zoet.ui.theme.ZoetMotion
+import com.otium.zoet.ui.theme.ZoetScrim
+import com.otium.zoet.ui.util.ZoetBidi
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -103,20 +115,24 @@ fun PlayerScreen(
     val currentOnNextEpisode by rememberUpdatedState(onNextEpisode)
     val currentOnPreviousEpisode by rememberUpdatedState(onPreviousEpisode)
     val rootFocusRequester = remember { FocusRequester() }
+    val playFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
 
     val initialIdx = remember(streams, preferredQuality) {
         if (preferredQuality.isNullOrBlank()) 0
-        else streams.indexOfFirst { it.label.equals(preferredQuality, ignoreCase = true) }.coerceAtLeast(0)
+        else streams.indexOfFirst { it.label.equals(preferredQuality, ignoreCase = true) }
+            .takeIf { it >= 0 }
+            ?: streams.indexOfFirst { it.label.contains(preferredQuality, ignoreCase = true) }
+                .coerceAtLeast(0)
     }
-    var selectedIndex by remember(streams) { mutableIntStateOf(initialIdx) }
-    var userSelectedQuality by remember(streams) { mutableStateOf(false) }
-    var triedIndices by remember(streams) { mutableStateOf(emptySet<Int>()) }
+    var selectedIndex by remember(streams, title) { mutableIntStateOf(initialIdx) }
+    var userSelectedQuality by remember(streams, title) { mutableStateOf(false) }
+    var triedIndices by remember(streams, title) { mutableStateOf(emptySet<Int>()) }
     var refreshedExpired by remember(title) { mutableStateOf(false) }
+    var resumePositionOverrideMs by remember(title) { mutableLongStateOf(-1L) }
     var activeIntroEndMs by remember(streams, title) { mutableStateOf<Long?>(null) }
     var retryNonce by remember { mutableIntStateOf(0) }
-    var showQualitySheet by remember { mutableStateOf(false) }
-    var showSubtitleSheet by remember { mutableStateOf(false) }
+    var optionsSheetTab by remember { mutableStateOf<PlayerOptionsTab?>(null) }
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var hudTouchNonce by remember { mutableIntStateOf(0) }
@@ -129,15 +145,53 @@ fun PlayerScreen(
     var resizeModeIndex by remember { mutableIntStateOf(initialResizeMode.coerceIn(0, 2)) }
     var userChangedResize by remember { mutableStateOf(false) }
     var audioBoostEnabled by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var nextCountdownSeconds by remember(streams, title) { mutableIntStateOf(10) }
-    var playbackFailed by remember(streams) { mutableStateOf(false) }
-    var appliedInitialSeek by remember(streams) { mutableStateOf(false) }
+    var playbackFailed by remember(streams, title) { mutableStateOf(false) }
+    var appliedInitialSeek by remember(streams, title) { mutableStateOf(false) }
     var gestureHint by remember { mutableStateOf<String?>(null) }
+    var hintNonce by remember { mutableIntStateOf(0) }
+
+    // D-pad seek acceleration state
+    var lastSeekWallMs by remember { mutableLongStateOf(0L) }
+    var seekStreakCount by remember { mutableIntStateOf(0) }
+    var accumulatedSeekMs by remember { mutableLongStateOf(0L) }
 
     var isPlayingState by remember { mutableStateOf(false) }
+    var isBufferingState by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
+    var bufferedPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+
+    val anySheetOpen = optionsSheetTab != null || showEpisodesSheet
+
+    // Clean split for the cinema top bar: title vs subtle "S1 · E3" subtitle
+    val headerTitle = remember(title, currentEpisodeNumber) {
+        if (currentEpisodeNumber > 0 && title.contains(" - ")) {
+            title.substringBefore(" - ").trim()
+        } else {
+            title
+        }
+    }
+    val headerSubtitle = remember(episodes, currentEpisodeNumber, title) {
+        if (currentEpisodeNumber > 0) {
+            val ep = episodes.firstOrNull { it.number == currentEpisodeNumber }
+            val prefix = if (ep != null && ep.season > 0) "S${ep.season} · E${ep.number}" else "E$currentEpisodeNumber"
+            val epTitle = ep?.title?.trim().orEmpty()
+            if (epTitle.isNotEmpty()) "$prefix  ·  $epTitle" else prefix
+        } else {
+            ""
+        }
+    }
+
+    val nextEpisodeTitle = remember(episodes, currentEpisodeNumber) {
+        val idx = episodes.indexOfFirst { it.number == currentEpisodeNumber }
+        if (idx >= 0 && idx + 1 < episodes.size) {
+            val ep = episodes[idx + 1]
+            ZoetBidi.formatEpisodeLabel(ep.number, ep.title)
+        } else ""
+    }
 
     LaunchedEffect(initialIdx) {
         if (!userSelectedQuality && !appliedInitialSeek) {
@@ -156,13 +210,11 @@ fun PlayerScreen(
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
         AspectRatioFrameLayout.RESIZE_MODE_FILL
     )
-    val resizeLabels = listOf("ملاءمة", "ملء الشاشة", "تمديد")
 
     BackHandler {
         when {
+            optionsSheetTab != null -> optionsSheetTab = null
             showEpisodesSheet -> showEpisodesSheet = false
-            showSubtitleSheet -> showSubtitleSheet = false
-            showQualitySheet -> showQualitySheet = false
             controlsVisible -> controlsVisible = false
             else -> onBack()
         }
@@ -173,7 +225,7 @@ fun PlayerScreen(
 
     PlayerSystemUi(
         exoPlayer = exoPlayer,
-        keepScreenOn = isPlayingState,
+        keepScreenOn = isPlayingState || isBufferingState,
         onSavePosition = currentOnSavePosition
     )
 
@@ -181,19 +233,27 @@ fun PlayerScreen(
         val enhancer = if (audioBoostEnabled) {
             ExoPlayerFactory.attachLoudnessEnhancer(audioSessionId)
         } else null
-        onDispose { runCatching { enhancer?.release() } }
+        onDispose { ExoPlayerFactory.releaseLoudnessEnhancer(enhancer) }
     }
 
-    // Restore root focus whenever HUD hides so remote keys keep working reliably
-    LaunchedEffect(controlsVisible) {
-        if (!controlsVisible) {
-            runCatching { rootFocusRequester.requestFocus() }
+    LaunchedEffect(exoPlayer, playbackSpeed) {
+        runCatching { exoPlayer.setPlaybackSpeed(playbackSpeed) }
+    }
+
+    // Focus center Play/Pause when HUD opens, and root box when HUD hides
+    LaunchedEffect(controlsVisible, anySheetOpen) {
+        if (!anySheetOpen) {
+            delay(40)
+            runCatching {
+                if (controlsVisible) playFocusRequester.requestFocus()
+                else rootFocusRequester.requestFocus()
+            }
         }
     }
 
     // Auto-hide HUD after inactivity while playing
-    LaunchedEffect(controlsVisible, isPlayingState, showQualitySheet, showSubtitleSheet, showEpisodesSheet, hudTouchNonce) {
-        if (controlsVisible && isPlayingState && !showQualitySheet && !showSubtitleSheet && !showEpisodesSheet) {
+    LaunchedEffect(controlsVisible, isPlayingState, anySheetOpen, hudTouchNonce) {
+        if (controlsVisible && isPlayingState && !anySheetOpen) {
             delay(4500)
             controlsVisible = false
         }
@@ -214,6 +274,7 @@ fun PlayerScreen(
             exoPlayer.pause()
             currentOnSavePosition(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             gestureHint = "تم إيقاف التشغيل بمؤقت النوم"
+            hintNonce += 1
         }
     }
 
@@ -245,10 +306,12 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(gestureHint) {
+    LaunchedEffect(hintNonce) {
         if (gestureHint != null) {
-            delay(900)
+            delay(1000)
             gestureHint = null
+            accumulatedSeekMs = 0L
+            seekStreakCount = 0
         }
     }
 
@@ -257,15 +320,17 @@ fun PlayerScreen(
             if (exoPlayer.playbackState != Player.STATE_IDLE && (isPlayingState || controlsVisible)) {
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
                 durationMs = dur
                 currentPosMs = pos
+                bufferedPosMs = buf
                 isPlayingState = exoPlayer.isPlaying
                 showNextOverlay = hasNextEpisode && !nextOverlayDismissed &&
                     dur > 30_000L && pos > 0L && (dur - pos) <= 15_000L
             } else if (exoPlayer.playbackState == Player.STATE_IDLE) {
                 showNextOverlay = false
             }
-            delay(1000)
+            delay(if (controlsVisible) 400L else 1000L)
         }
     }
 
@@ -299,8 +364,10 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                isBufferingState = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     appliedInitialSeek = true
+                    resumePositionOverrideMs = -1L
                 }
                 if (playbackState == Player.STATE_ENDED && hasNextEpisode) {
                     currentOnNextEpisode()
@@ -308,11 +375,15 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val is403 = error.cause?.message?.contains("403") == true ||
-                    error.message?.contains("403") == true
-                if (is403 && !refreshedExpired) {
+                isBufferingState = false
+                val httpCode = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                val isExpired = httpCode == 403 || httpCode == 410 ||
+                    PlaybackRecovery.isExpiredLinkError(error, error.message)
+                if (isExpired && !refreshedExpired) {
                     refreshedExpired = true
-                    gestureHint = "جاري تجديد رابط البث..."
+                    resumePositionOverrideMs = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(-1L)
+                    gestureHint = "جاري تجديد رابط البث…"
+                    hintNonce += 1
                     onRefreshExpired()
                     return
                 }
@@ -323,8 +394,10 @@ fun PlayerScreen(
                 )
                 triedIndices = updatedTried
                 if (nextIndex != null) {
+                    resumePositionOverrideMs = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(-1L)
                     selectedIndex = nextIndex
                     gestureHint = "تبديل تلقائي إلى ${streams[nextIndex].label}"
+                    hintNonce += 1
                 } else {
                     playbackFailed = true
                 }
@@ -340,10 +413,10 @@ fun PlayerScreen(
             playbackFailed = true
             return@LaunchedEffect
         }
-        val pos = if (!appliedInitialSeek) {
-            initialPositionMs.coerceAtLeast(0L)
-        } else {
-            runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        val pos = when {
+            resumePositionOverrideMs >= 0L -> resumePositionOverrideMs
+            !appliedInitialSeek -> initialPositionMs.coerceAtLeast(0L)
+            else -> runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
         }
         val subConfigs = subtitles.mapIndexedNotNull { idx, sub ->
             if (!sub.url.startsWith("http", ignoreCase = true)) return@mapIndexedNotNull null
@@ -364,21 +437,46 @@ fun PlayerScreen(
         exoPlayer.playWhenReady = true
     }
 
-    fun seekBy(deltaMs: Long, label: String) {
+    fun showHint(text: String) {
+        gestureHint = text
+        hintNonce += 1
+    }
+
+    fun seekBy(deltaMs: Long, accelerate: Boolean = true) {
+        val now = System.currentTimeMillis()
+        val sameDirection = (accumulatedSeekMs >= 0L && deltaMs >= 0L) || (accumulatedSeekMs <= 0L && deltaMs <= 0L)
+        val step = if (accelerate && sameDirection && (now - lastSeekWallMs) < 750L) {
+            seekStreakCount += 1
+            val mult = when {
+                seekStreakCount >= 6 -> 3L
+                seekStreakCount >= 3 -> 2L
+                else -> 1L
+            }
+            deltaMs * mult
+        } else {
+            seekStreakCount = 0
+            accumulatedSeekMs = 0L
+            deltaMs
+        }
+        lastSeekWallMs = now
+        accumulatedSeekMs += step
+
         val maxDuration = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, maxDuration)
+        val target = (exoPlayer.currentPosition + step).coerceIn(0L, maxDuration)
         exoPlayer.seekTo(target)
         currentPosMs = target
-        gestureHint = label
+        val sign = if (accumulatedSeekMs >= 0L) "+" else "-"
+        val totalSec = kotlin.math.abs(accumulatedSeekMs) / 1000L
+        showHint("$sign${totalSec}ث  ·  ${ZoetBidi.formatTimeMs(target)}")
     }
 
     fun togglePlayPause() {
         if (exoPlayer.isPlaying) {
             exoPlayer.pause()
-            gestureHint = "إيقاف مؤقت"
+            showHint("إيقاف مؤقت")
         } else {
             exoPlayer.play()
-            gestureHint = "تشغيل"
+            showHint("تشغيل")
         }
     }
 
@@ -398,11 +496,11 @@ fun PlayerScreen(
                         true
                     }
                     Key.MediaFastForward -> {
-                        seekBy(30_000L, "+30ث")
+                        seekBy(30_000L, accelerate = true)
                         true
                     }
                     Key.MediaRewind -> {
-                        seekBy(-30_000L, "-30ث")
+                        seekBy(-30_000L, accelerate = true)
                         true
                     }
                     Key.MediaNext, Key.ChannelUp -> {
@@ -425,24 +523,24 @@ fun PlayerScreen(
                     }
                     Key.Captions -> {
                         if (subtitles.size > 1) {
-                            showSubtitleSheet = !showSubtitleSheet
+                            optionsSheetTab = if (optionsSheetTab == PlayerOptionsTab.SUBTITLES) null else PlayerOptionsTab.SUBTITLES
                             true
                         } else if (subtitles.isNotEmpty()) {
                             val next = if (subtitlesEnabled) -1 else 0
                             selectedSubtitleIndex = next
-                            gestureHint = if (next >= 0) "الترجمة مفعلة" else "الترجمة متوقفة"
+                            showHint(if (next >= 0) "الترجمة مفعلة" else "الترجمة متوقفة")
                             true
                         } else false
                     }
                     Key.DirectionRight -> {
                         if (!controlsVisible) {
-                            seekBy(10_000L, "+10ث")
+                            seekBy(10_000L, accelerate = true)
                             true
                         } else false
                     }
                     Key.DirectionLeft -> {
                         if (!controlsVisible) {
-                            seekBy(-10_000L, "-10ث")
+                            seekBy(-10_000L, accelerate = true)
                             true
                         } else false
                     }
@@ -508,170 +606,243 @@ fun PlayerScreen(
             )
         }
 
-        if (controlsVisible && !showErrorUi) {
-            PlayerTopBar(
-                title = title,
-                audioBoostEnabled = audioBoostEnabled,
-                hasSubtitles = subtitles.isNotEmpty(),
-                subtitlesEnabled = subtitlesEnabled,
-                hasPreviousEpisode = hasPreviousEpisode,
-                hasNextEpisode = hasNextEpisode,
-                hasEpisodes = episodes.isNotEmpty(),
-                hasMultipleQualities = streams.size > 1,
-                sleepTimerMinutes = sleepTimerMinutes,
-                onBack = onBack,
-                onToggleAudioBoost = {
-                    audioBoostEnabled = !audioBoostEnabled
-                    gestureHint = if (audioBoostEnabled) "تعزيز الصوت مفعل" else "الصوت القياسي"
-                },
-                onCycleSleepTimer = {
-                    val options = listOf(0, 15, 30, 60)
-                    val next = options[(options.indexOf(sleepTimerMinutes) + 1) % options.size]
-                    sleepTimerMinutes = next
-                    gestureHint = if (next == 0) "إلغاء مؤقت النوم" else "مؤقت النوم: $next دقيقة"
-                },
-                onToggleSubtitles = {
-                    if (subtitles.size > 1) {
-                        showSubtitleSheet = true
-                    } else {
-                        val next = if (subtitlesEnabled) -1 else 0
-                        selectedSubtitleIndex = next
-                        gestureHint = if (next >= 0) "الترجمة مفعلة" else "الترجمة متوقفة"
-                    }
-                },
-                onPreviousEpisode = currentOnPreviousEpisode,
-                onNextEpisode = currentOnNextEpisode,
-                onOpenEpisodesSheet = { showEpisodesSheet = true },
-                onCycleResize = {
-                    val next = (resizeModeIndex + 1) % resizeModes.size
-                    userChangedResize = true
-                    resizeModeIndex = next
-                    onSelectResizeMode(next)
-                    gestureHint = resizeLabels[next]
-                },
-                onOpenQualitySheet = { showQualitySheet = true }
-            )
-
-            PlayerBottomBar(
-                isPlaying = isPlayingState,
-                positionMs = currentPosMs,
-                durationMs = durationMs,
-                onRewind = {
-                    hudTouchNonce += 1
-                    seekBy(-10_000L, "-10ث")
-                },
-                onTogglePlayPause = {
-                    hudTouchNonce += 1
-                    togglePlayPause()
-                },
-                onForward = {
-                    hudTouchNonce += 1
-                    seekBy(10_000L, "+10ث")
-                }
-            )
-        }
-
-        if (activeIntroEndMs != null) {
-            val targetEnd = activeIntroEndMs!!
-            Button(
-                onClick = {
-                    exoPlayer.seekTo(targetEnd)
-                    activeIntroEndMs = null
-                },
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 28.dp, bottom = 96.dp)
-                    .tvFocusRing(shape = RoundedCornerShape(18.dp))
-            ) {
-                Text("تخطي الشارة")
-            }
-        }
-
-        if (showNextOverlay && hasNextEpisode) {
-            NextEpisodeOverlay(
-                countdownSeconds = nextCountdownSeconds,
-                onNext = currentOnNextEpisode,
-                onDismiss = {
-                    nextOverlayDismissed = true
-                    showNextOverlay = false
-                }
-            )
-        }
-
-        gestureHint?.let { hint ->
-            Surface(
-                color = Color.Black.copy(alpha = 0.78f),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.align(Alignment.Center)
-            ) {
-                Text(
-                    text = hint,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+        // Zone 1: Clean top bar
+        AnimatedVisibility(
+            visible = controlsVisible && !showErrorUi,
+            enter = ZoetMotion.osdTopEnter,
+            exit = ZoetMotion.osdTopExit,
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                PlayerTopBar(
+                    title = headerTitle,
+                    subtitle = headerSubtitle,
+                    onBack = onBack
                 )
             }
         }
 
-        if (isLoading) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-        } else if (showErrorUi) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(text = error ?: "تعذر تشغيل الفيديو", color = Color.White)
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        playbackFailed = false
-                        triedIndices = emptySet()
-                        retryNonce += 1
-                        onRetry()
+        // Zone 2: Wide open center transport (hidden while buffering or showing hint)
+        AnimatedVisibility(
+            visible = controlsVisible && !showErrorUi && !isLoading && !isBufferingState,
+            enter = fadeIn() + scaleIn(initialScale = 0.94f),
+            exit = fadeOut() + scaleOut(targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                PlayerCenterTransport(
+                    isPlaying = isPlayingState,
+                    playFocusRequester = playFocusRequester,
+                    onRewind = {
+                        hudTouchNonce += 1
+                        seekBy(-10_000L, accelerate = true)
                     },
-                    modifier = Modifier
-                        .focusRequester(retryFocusRequester)
-                        .tvFocusRing(shape = RoundedCornerShape(24.dp))
+                    onTogglePlayPause = {
+                        hudTouchNonce += 1
+                        togglePlayPause()
+                    },
+                    onForward = {
+                        hudTouchNonce += 1
+                        seekBy(10_000L, accelerate = true)
+                    }
+                )
+            }
+        }
+
+        // Zone 3: Calm bottom dock
+        AnimatedVisibility(
+            visible = controlsVisible && !showErrorUi,
+            enter = ZoetMotion.osdBottomEnter,
+            exit = ZoetMotion.osdBottomExit,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                PlayerBottomBar(
+                    isPlaying = isPlayingState,
+                    positionMs = currentPosMs,
+                    durationMs = durationMs,
+                    bufferedPositionMs = bufferedPosMs,
+                    hasPreviousEpisode = hasPreviousEpisode,
+                    hasNextEpisode = hasNextEpisode,
+                    hasEpisodes = episodes.isNotEmpty(),
+                    hasSubtitles = subtitles.isNotEmpty(),
+                    subtitlesEnabled = subtitlesEnabled,
+                    onRewind = {
+                        hudTouchNonce += 1
+                        seekBy(-10_000L, accelerate = true)
+                    },
+                    onTogglePlayPause = {
+                        hudTouchNonce += 1
+                        togglePlayPause()
+                    },
+                    onForward = {
+                        hudTouchNonce += 1
+                        seekBy(10_000L, accelerate = true)
+                    },
+                    onPreviousEpisode = currentOnPreviousEpisode,
+                    onNextEpisode = currentOnNextEpisode,
+                    onOpenEpisodesSheet = { showEpisodesSheet = true },
+                    onOpenSubtitlesTab = {
+                        if (subtitles.size > 1) {
+                            optionsSheetTab = PlayerOptionsTab.SUBTITLES
+                        } else {
+                            val next = if (subtitlesEnabled) -1 else 0
+                            selectedSubtitleIndex = next
+                            showHint(if (next >= 0) "الترجمة مفعلة" else "الترجمة متوقفة")
+                        }
+                    },
+                    onOpenOptionsSheet = {
+                        optionsSheetTab = if (streams.size > 1) PlayerOptionsTab.QUALITY else PlayerOptionsTab.SPEED
+                    }
+                )
+            }
+        }
+
+        // Contextual floating Skip Intro pill
+        AnimatedVisibility(
+            visible = activeIntroEndMs != null && !showErrorUi,
+            enter = ZoetMotion.capsuleEnter,
+            exit = ZoetMotion.capsuleExit,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                SkipIntroCapsule(
+                    controlsVisible = controlsVisible,
+                    onSkip = {
+                        val targetEnd = activeIntroEndMs ?: return@SkipIntroCapsule
+                        exoPlayer.seekTo(targetEnd)
+                        activeIntroEndMs = null
+                        showHint("تم تخطي الشارة")
+                    }
+                )
+            }
+        }
+
+        // Contextual floating Next Episode countdown card
+        AnimatedVisibility(
+            visible = showNextOverlay && hasNextEpisode && !showErrorUi,
+            enter = ZoetMotion.capsuleEnter,
+            exit = ZoetMotion.capsuleExit,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                NextEpisodeOverlay(
+                    countdownSeconds = nextCountdownSeconds,
+                    nextEpisodeTitle = nextEpisodeTitle,
+                    totalCountdownSeconds = 10,
+                    controlsVisible = controlsVisible,
+                    onNext = currentOnNextEpisode,
+                    onDismiss = {
+                        nextOverlayDismissed = true
+                        showNextOverlay = false
+                    }
+                )
+            }
+        }
+
+        // Subtle centered seek/action feedback pill
+        AnimatedVisibility(
+            visible = gestureHint != null,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut() + scaleOut(targetScale = 0.94f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 84.dp)
+        ) {
+            gestureHint?.let { hint ->
+                Surface(
+                    color = ZoetScrim,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, ZoetBorderStrong)
                 ) {
-                    Text("إعادة المحاولة")
+                    Text(
+                        text = hint,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                    )
                 }
             }
         }
+
+        if (isLoading || (isBufferingState && !showErrorUi)) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 3.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(44.dp)
+            )
+        } else if (showErrorUi) {
+            PlayerErrorOverlay(
+                message = error ?: "تعذر تشغيل الفيديو",
+                hasMultipleQualities = streams.size > 1,
+                retryFocusRequester = retryFocusRequester,
+                onRetry = {
+                    playbackFailed = false
+                    refreshedExpired = false
+                    triedIndices = emptySet()
+                    resumePositionOverrideMs = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(-1L)
+                    retryNonce += 1
+                    onRetry()
+                },
+                onOpenQualitySheet = { optionsSheetTab = PlayerOptionsTab.QUALITY }
+            )
+        }
     }
 
-    if (showQualitySheet) {
-        QualitySelectionSheet(
+    optionsSheetTab?.let { initialTab ->
+        PlayerOptionsSheet(
+            initialTab = initialTab,
             streams = streams,
-            selectedIndex = selectedIndex,
-            onSelect = { idx, source ->
+            selectedStreamIndex = selectedIndex,
+            subtitles = subtitles,
+            selectedSubtitleIndex = selectedSubtitleIndex,
+            subtitleSizePreset = subtitleSizePreset,
+            subtitlePositionPreset = subtitlePositionPreset,
+            playbackSpeed = playbackSpeed,
+            resizeModeIndex = resizeModeIndex,
+            audioBoostEnabled = audioBoostEnabled,
+            sleepTimerMinutes = sleepTimerMinutes,
+            onSelectStream = { idx, source ->
                 userSelectedQuality = true
+                playbackFailed = false
+                resumePositionOverrideMs = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(-1L)
                 selectedIndex = idx
                 onSelectQuality(source.label)
-                showQualitySheet = false
+                showHint("الجودة: ${source.label}")
+                optionsSheetTab = null
             },
-            onDismiss = { showQualitySheet = false }
-        )
-    }
-
-    if (showSubtitleSheet) {
-        SubtitleSelectionSheet(
-            subtitles = subtitles,
-            selectedIndex = selectedSubtitleIndex,
-            sizePreset = subtitleSizePreset,
-            positionPreset = subtitlePositionPreset,
-            onChangeSize = onSelectSubtitleSize,
-            onChangePosition = onSelectSubtitlePosition,
-            onSelect = { idx ->
+            onSelectSubtitle = { idx ->
                 selectedSubtitleIndex = idx
-                gestureHint = if (idx < 0) {
-                    "الترجمة متوقفة"
-                } else {
-                    subtitles[idx].label.ifBlank { subtitles[idx].lang.ifBlank { "ترجمة ${idx + 1}" } }
-                }
-                showSubtitleSheet = false
+                showHint(
+                    if (idx < 0) "الترجمة متوقفة"
+                    else subtitles[idx].label.ifBlank { subtitles[idx].lang.ifBlank { "ترجمة ${idx + 1}" } }
+                )
             },
-            onDismiss = { showSubtitleSheet = false }
+            onChangeSubtitleSize = onSelectSubtitleSize,
+            onChangeSubtitlePosition = onSelectSubtitlePosition,
+            onSelectSpeed = { speed ->
+                playbackSpeed = speed
+                showHint(if (speed == 1.0f) "السرعة: 1×" else "السرعة: ${speed}×")
+            },
+            onSelectResizeMode = { mode ->
+                userChangedResize = true
+                resizeModeIndex = mode
+                onSelectResizeMode(mode)
+            },
+            onToggleAudioBoost = {
+                audioBoostEnabled = !audioBoostEnabled
+                showHint(if (audioBoostEnabled) "تعزيز الصوت مفعل" else "الصوت القياسي")
+            },
+            onSelectSleepTimer = { mins ->
+                sleepTimerMinutes = mins
+                showHint(if (mins == 0) "إلغاء مؤقت النوم" else "مؤقت النوم: $mins دقيقة")
+            },
+            onDismiss = { optionsSheetTab = null }
         )
     }
 

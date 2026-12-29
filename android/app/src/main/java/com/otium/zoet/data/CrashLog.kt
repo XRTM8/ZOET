@@ -11,7 +11,24 @@ import java.util.Locale
 
 object CrashLog {
     private const val FILE_NAME = "last_crash.txt"
+    private const val MAX_TRACE_CHARS = 4000
+    private const val HEAD_TRACE_CHARS = 1200
+    private const val TAIL_TRACE_CHARS = 2600
+    private const val MAX_READ_BYTES = 16_384
     private val lock = Any()
+
+    private val querySecretRegex = Regex(
+        """([?&](?:token|sig|signature|key|api_key|apikey|auth|authorization|password|secret|expires|hmac|cookie|session|jwt)=)[^&\s"'<>]+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val headerSecretRegex = Regex(
+        """((?:Authorization|Cookie|Set-Cookie|X-Api-Key)\s*:\s*)[^\r\n]+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val bearerRegex = Regex(
+        """(Bearer\s+)[A-Za-z0-9._\-+/=]+""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun install(context: Context) {
         val appContext = context.applicationContext
@@ -35,8 +52,8 @@ object CrashLog {
                         device = device,
                         isTv = isTv
                     )
-                    val trace = throwable.stackTraceToString().takeLast(3800)
-                    File(appContext.filesDir, FILE_NAME).writeText(header + trace)
+                    val trace = formatTrace(throwable.stackTraceToString())
+                    writeAtomic(File(appContext.filesDir, FILE_NAME), header + trace)
                 }
             }
             previous?.uncaughtException(thread, throwable)
@@ -59,13 +76,43 @@ object CrashLog {
         return "ZOET $versionName ($versionCode) | $form | API $sdkInt | $abiLabel | $deviceLabel | $time | $threadName\n"
     }
 
-    fun read(context: Context): String? {
-        val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return null
-        return runCatching { file.readText().takeIf { it.isNotBlank() } }.getOrNull()
+    internal fun sanitizeTrace(raw: String): String =
+        raw
+            .replace(querySecretRegex, "$1<redacted>")
+            .replace(headerSecretRegex, "$1<redacted>")
+            .replace(bearerRegex, "$1<redacted>")
+
+    internal fun formatTrace(raw: String): String {
+        val sanitized = sanitizeTrace(raw)
+        if (sanitized.length <= MAX_TRACE_CHARS) return sanitized
+        return sanitized.take(HEAD_TRACE_CHARS) + "\n... [truncated] ...\n" + sanitized.takeLast(TAIL_TRACE_CHARS)
     }
 
-    fun clear(context: Context) {
-        runCatching { File(context.filesDir, FILE_NAME).delete() }
+    fun read(context: Context): String? = synchronized(lock) {
+        val file = File(context.applicationContext.filesDir, FILE_NAME)
+        if (!file.exists()) return null
+        runCatching {
+            file.inputStream().use { input ->
+                val buffer = ByteArray(MAX_READ_BYTES)
+                val read = input.read(buffer)
+                if (read <= 0) return@runCatching null
+                String(buffer, 0, read, Charsets.UTF_8).takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
+    fun clear(context: Context) = synchronized(lock) {
+        val dir = context.applicationContext.filesDir
+        runCatching { File(dir, FILE_NAME).delete() }
+        runCatching { File(dir, "$FILE_NAME.tmp").delete() }
+    }
+
+    private fun writeAtomic(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content, Charsets.UTF_8)
+            tmp.delete()
+        }
     }
 }

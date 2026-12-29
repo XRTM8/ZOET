@@ -23,8 +23,13 @@ object ExoPlayerFactory {
             .setEnableDecoderFallback(true)
         val trackSelector = DefaultTrackSelector(context)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 1_500, 2_500)
-            .setBackBuffer(10_000, true)
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 20_000,
+                /* maxBufferMs = */ 60_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+            )
+            .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -52,13 +57,21 @@ object ExoPlayerFactory {
             .build()
     }
 
-    fun attachLoudnessEnhancer(audioSessionId: Int): LoudnessEnhancer? {
-        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET) return null
+    fun attachLoudnessEnhancer(audioSessionId: Int, targetGainMb: Int = 600): LoudnessEnhancer? {
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return null
         return runCatching {
             LoudnessEnhancer(audioSessionId).apply {
-                setTargetGain(600)
+                setTargetGain(targetGainMb.coerceIn(0, 1200))
                 enabled = true
             }
         }.getOrNull()
+    }
+
+    fun releaseLoudnessEnhancer(enhancer: LoudnessEnhancer?) {
+        enhancer ?: return
+        runCatching {
+            enhancer.enabled = false
+            enhancer.release()
+        }
     }
 }

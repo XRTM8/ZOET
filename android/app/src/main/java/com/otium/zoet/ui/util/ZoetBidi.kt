@@ -1,17 +1,36 @@
 package com.otium.zoet.ui.util
 
+import java.util.Locale
+import kotlin.math.abs
+
 /**
  * BiDi-safe helpers for the hybrid LTR chrome + RTL Arabic content architecture.
  */
 object ZoetBidi {
     private const val RLI = "\u2067"
+    private const val LRI = "\u2066"
     private const val PDI = "\u2069"
 
+    fun isolateRtl(text: String): String =
+        if (text.isEmpty()) "" else "$RLI$text$PDI"
+
+    fun isolateLtr(text: String): String =
+        if (text.isEmpty()) "" else "$LRI$text$PDI"
+
+    fun containsArabic(text: String): Boolean {
+        for (ch in text) {
+            if (ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' || ch in '\uFB50'..'\uFEFF') {
+                return true
+            }
+        }
+        return false
+    }
+
     fun formatDuration(raw: String): String {
-        val trimmed = raw.trim().replace(RLI, "").replace(PDI, "")
+        val trimmed = raw.trim().replace(RLI, "").replace(LRI, "").replace(PDI, "")
         if (trimmed.isEmpty() || trimmed == "0") return ""
-        if (trimmed.contains(':')) return trimmed
-        if (trimmed.contains('س') || trimmed.contains('د')) return "$RLI$trimmed$PDI"
+        if (trimmed.contains(':')) return isolateLtr(trimmed)
+        if (trimmed.contains('س') || trimmed.contains('د')) return isolateRtl(trimmed)
         val secs = trimmed.toDoubleOrNull() ?: return trimmed
         if (!secs.isFinite() || secs < 60.0) return ""
         val totalMins = (secs / 60.0).toInt()
@@ -22,7 +41,43 @@ object ZoetBidi {
             hours > 0 -> "$hours س"
             else -> "$mins د"
         }
-        return "$RLI$core$PDI"
+        return isolateRtl(core)
+    }
+
+    fun formatTimeMs(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val hours = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+    }
+
+    fun formatEpisodeLabel(
+        number: Int,
+        title: String,
+        season: Int = 1,
+        showSeason: Boolean = false
+    ): String {
+        val clean = title.trim()
+        val core = when {
+            clean.isNotEmpty() -> clean
+            number > 0 -> "الحلقة $number"
+            else -> "حلقة"
+        }
+        return if (showSeason && season > 0) {
+            "${isolateRtl("م$season")} · ${if (containsArabic(core)) isolateRtl(core) else isolateLtr(core)}"
+        } else {
+            core
+        }
+    }
+
+    fun is4kLabel(label: String): Boolean {
+        val lower = label.lowercase(Locale.US)
+        return lower.contains("4k") || lower.contains("2160") || lower.contains("uhd")
     }
 
     fun compactArabicKey(raw: String): String = buildString {
@@ -43,7 +98,7 @@ object ZoetBidi {
         if (a == b) return true
         val la = a.length
         val lb = b.length
-        if (kotlin.math.abs(la - lb) > maxDist) return false
+        if (abs(la - lb) > maxDist) return false
         var prev = IntArray(lb + 1) { it }
         var curr = IntArray(lb + 1)
         for (i in 1..la) {

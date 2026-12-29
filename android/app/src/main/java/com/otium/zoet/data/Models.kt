@@ -18,6 +18,7 @@ data class CatalogueItem(
     val edition: String = ""
 )
 
+@Immutable
 @Serializable
 data class CataloguePage(
     val items: List<CatalogueItem> = emptyList(),
@@ -67,12 +68,14 @@ data class CategoryItem(
     val name: String = ""
 )
 
+@Immutable
 data class EpisodeMedia(
     val streams: List<StreamSource> = emptyList(),
     val subtitles: List<SubtitleTrack> = emptyList(),
     val introRanges: List<IntroRange> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class DetailData(
     val title: String = "",
@@ -104,3 +107,19 @@ data class HistoryEntry(
     val durationMs: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+object WatchProgress {
+    const val RESUME_THRESHOLD_MS = 10_000L
+    const val FINISHED_RATIO = 0.92f
+
+    fun ratio(positionMs: Long, durationMs: Long): Float {
+        if (durationMs <= 0L || positionMs <= 0L) return 0f
+        return (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun isFinished(entry: HistoryEntry): Boolean =
+        entry.durationMs > 0L && ratio(entry.positionMs, entry.durationMs) >= FINISHED_RATIO
+
+    fun isResumable(entry: HistoryEntry): Boolean =
+        entry.positionMs >= RESUME_THRESHOLD_MS && !isFinished(entry)
+}

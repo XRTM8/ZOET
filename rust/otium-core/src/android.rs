@@ -26,7 +26,14 @@ fn streams() -> &'static Mutex<Streams> {
     STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+const MAX_JNI_URL_LEN: usize = 8192;
+const MAX_JNI_RANGE_LEN: usize = 64;
+const MAX_OPEN_STREAMS: usize = 48;
+
 fn string(env: &mut JNIEnv, input: &JString) -> Result<String, String> {
+    if input.is_null() {
+        return Err("Invalid Java string".into());
+    }
     env.get_string(input)
         .map(|s| s.into())
         .map_err(|_| "Invalid Java string".into())
@@ -46,6 +53,9 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_request(
 ) -> jstring {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let url = string(&mut env, &url)?;
+        if url.len() > MAX_JNI_URL_LEN {
+            return Err("Request too large".into());
+        }
         Ok::<_, String>(runtime().block_on(engine().request(&url)).value.to_string())
     }));
     let text = match result {
@@ -66,6 +76,9 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_open(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let url = string(&mut env, &url)?;
         let range = string(&mut env, &range)?;
+        if url.len() > MAX_JNI_URL_LEN || range.len() > MAX_JNI_RANGE_LEN {
+            return Err("Request too large".into());
+        }
         let response = runtime().block_on(
             engine().open(&url, if range.is_empty() { None } else { Some(&range) }),
         )?;
@@ -76,11 +89,11 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_open(
                 .map(|s| s.touched.elapsed() < Duration::from_secs(90))
                 .unwrap_or(true)
         });
-        if streams.len() >= 48 {
+        if streams.len() >= MAX_OPEN_STREAMS {
             return Err("Too many open media requests".into());
         }
         static NEXT: AtomicI64 = AtomicI64::new(1);
-        let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+        let handle = NEXT.fetch_add(1, Ordering::Relaxed).max(1);
         let metadata = json!({
             "handle": handle,
             "status": response.status,
@@ -111,6 +124,7 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_open(
             "handle": 0,
             "status": 502,
             "mime": "text/plain",
+            "headers": {"Cache-Control": "no-store"},
             "error": "Native stream error"
         })
         .to_string(),
@@ -125,6 +139,10 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_read(
     handle: jlong,
     size: jint,
 ) -> jbyteArray {
+    if handle <= 0 {
+        let _ = env.throw_new("java/io/IOException", "Stream closed");
+        return std::ptr::null_mut();
+    }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let stream = streams()
             .lock()
@@ -135,6 +153,7 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_read(
         let mut stream = stream.lock().unwrap_or_else(|e| e.into_inner());
         stream.touched = Instant::now();
         let bytes = runtime().block_on(stream.body.read(size.clamp(1, 65536) as usize))?;
+        stream.touched = Instant::now();
         if bytes.is_empty() {
             streams()
                 .lock()
@@ -169,6 +188,9 @@ pub extern "system" fn Java_com_krmzi_app_RustApi_close(
     _object: JObject,
     handle: jlong,
 ) {
+    if handle <= 0 {
+        return;
+    }
     let _ = std::panic::catch_unwind(|| {
         streams()
             .lock()

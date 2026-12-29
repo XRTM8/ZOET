@@ -21,7 +21,7 @@ class ZoetDatabase private constructor(context: Context) :
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
-        db.enableWriteAheadLogging()
+        runCatching { db.enableWriteAheadLogging() }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -99,16 +99,18 @@ class ZoetDatabase private constructor(context: Context) :
             null
         ).use { c ->
             while (c.moveToNext()) {
+                val url = c.safeString(0)
+                if (url.isBlank()) continue
                 list.add(
                     CatalogueItem(
-                        url = c.getString(0),
-                        id = c.getString(1),
-                        title = c.getString(2),
-                        poster = c.getString(3),
-                        source = c.getString(4),
-                        kind = c.getString(5),
-                        year = c.getString(6),
-                        rating = c.getString(7)
+                        url = url,
+                        id = c.safeString(1).ifBlank { url },
+                        title = c.safeString(2),
+                        poster = c.safeString(3),
+                        source = c.safeString(4),
+                        kind = c.safeString(5).ifBlank { "series" },
+                        year = c.safeString(6),
+                        rating = c.safeString(7)
                     )
                 )
             }
@@ -117,6 +119,7 @@ class ZoetDatabase private constructor(context: Context) :
     }
 
     fun toggleFavourite(item: CatalogueItem) {
+        if (item.url.isBlank()) return
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -130,7 +133,6 @@ class ZoetDatabase private constructor(context: Context) :
         } finally {
             db.endTransaction()
         }
-        runCatching { db.execSQL("PRAGMA optimize") }
     }
 
     private fun favouriteValues(item: CatalogueItem): ContentValues = ContentValues().apply {
@@ -147,25 +149,33 @@ class ZoetDatabase private constructor(context: Context) :
 
     fun getHistory(limit: Int = 60): List<HistoryEntry> {
         val list = mutableListOf<HistoryEntry>()
-        val limitClause = if (limit > 0) " LIMIT $limit" else ""
-        readableDatabase.rawQuery(
-            "SELECT url, id, title, poster, kind, episode_number, episode_title, episode_url, position_ms, duration_ms, updated_at FROM history ORDER BY updated_at DESC$limitClause",
-            null
-        ).use { c ->
+        val safeLimit = limit.coerceAtLeast(0)
+        val sql = if (safeLimit > 0) {
+            "SELECT url, id, title, poster, kind, episode_number, episode_title, episode_url, position_ms, duration_ms, updated_at FROM history ORDER BY updated_at DESC LIMIT ?"
+        } else {
+            "SELECT url, id, title, poster, kind, episode_number, episode_title, episode_url, position_ms, duration_ms, updated_at FROM history ORDER BY updated_at DESC"
+        }
+        val args = if (safeLimit > 0) arrayOf(safeLimit.toString()) else null
+        readableDatabase.rawQuery(sql, args).use { c ->
             while (c.moveToNext()) {
+                val url = c.safeString(0)
+                if (url.isBlank()) continue
+                val durationMs = c.getLong(9).coerceAtLeast(0L)
+                val rawPos = c.getLong(8).coerceAtLeast(0L)
+                val positionMs = if (durationMs > 0L) rawPos.coerceAtMost(durationMs) else rawPos
                 list.add(
                     HistoryEntry(
-                        url = c.getString(0),
-                        id = c.getString(1),
-                        title = c.getString(2),
-                        poster = c.getString(3),
-                        kind = c.getString(4),
-                        episodeNumber = c.getInt(5),
-                        episodeTitle = c.getString(6),
-                        episodeUrl = c.getString(7),
-                        positionMs = c.getLong(8),
-                        durationMs = c.getLong(9),
-                        updatedAt = c.getLong(10)
+                        url = url,
+                        id = c.safeString(1).ifBlank { url },
+                        title = c.safeString(2),
+                        poster = c.safeString(3),
+                        kind = c.safeString(4).ifBlank { "series" },
+                        episodeNumber = c.getInt(5).coerceAtLeast(0),
+                        episodeTitle = c.safeString(6),
+                        episodeUrl = c.safeString(7),
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        updatedAt = c.getLong(10).coerceAtLeast(0L)
                     )
                 )
             }
@@ -174,6 +184,7 @@ class ZoetDatabase private constructor(context: Context) :
     }
 
     fun saveHistory(entry: HistoryEntry, preserveTimestamp: Boolean = false) {
+        if (entry.url.isBlank()) return
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -182,7 +193,6 @@ class ZoetDatabase private constructor(context: Context) :
         } finally {
             db.endTransaction()
         }
-        runCatching { db.execSQL("PRAGMA optimize") }
     }
 
     private fun saveHistoryInternal(
@@ -190,31 +200,38 @@ class ZoetDatabase private constructor(context: Context) :
         entry: HistoryEntry,
         preserveTimestamp: Boolean
     ) {
+        if (entry.url.isBlank()) return
         val timestamp = if (preserveTimestamp && entry.updatedAt > 0L) {
             entry.updatedAt
         } else {
             System.currentTimeMillis()
         }
+        val safeDuration = entry.durationMs.coerceAtLeast(0L)
+        val safePosition = if (safeDuration > 0L) {
+            entry.positionMs.coerceIn(0L, safeDuration)
+        } else {
+            entry.positionMs.coerceAtLeast(0L)
+        }
         val cv = ContentValues().apply {
             put("url", entry.url)
-            put("id", entry.id)
+            put("id", entry.id.ifBlank { entry.url })
             put("title", entry.title)
             put("poster", entry.poster)
-            put("kind", entry.kind)
-            put("episode_number", entry.episodeNumber)
+            put("kind", entry.kind.ifBlank { "series" })
+            put("episode_number", entry.episodeNumber.coerceAtLeast(0))
             put("episode_title", entry.episodeTitle)
             put("episode_url", entry.episodeUrl)
-            put("position_ms", entry.positionMs)
-            put("duration_ms", entry.durationMs)
+            put("position_ms", safePosition)
+            put("duration_ms", safeDuration)
             put("updated_at", timestamp)
         }
         db.insertWithOnConflict("history", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
 
-        if (entry.episodeUrl.isNotEmpty() && entry.durationMs > 0L) {
-            val ratio = (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
+        if (entry.episodeUrl.isNotBlank() && safeDuration > 0L) {
+            val ratio = (safePosition.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
             val pcv = ContentValues().apply {
                 put("episode_url", entry.episodeUrl)
-                put("ratio", ratio)
+                put("ratio", if (ratio.isFinite()) ratio else 0f)
             }
             db.insertWithOnConflict("episode_progress", null, pcv, SQLiteDatabase.CONFLICT_REPLACE)
         }
@@ -242,6 +259,7 @@ class ZoetDatabase private constructor(context: Context) :
     }
 
     fun removeHistory(url: String) {
+        if (url.isBlank()) return
         writableDatabase.delete("history", "url = ?", arrayOf(url))
     }
 
@@ -262,9 +280,15 @@ class ZoetDatabase private constructor(context: Context) :
         val map = mutableMapOf<String, Float>()
         readableDatabase.rawQuery("SELECT episode_url, ratio FROM episode_progress", null).use { c ->
             while (c.moveToNext()) {
-                map[c.getString(0)] = c.getFloat(1)
+                val url = c.safeString(0)
+                if (url.isBlank()) continue
+                val ratio = c.getFloat(1)
+                map[url] = if (ratio.isFinite()) ratio.coerceIn(0f, 1f) else 0f
             }
         }
         return map
     }
+
+    private fun android.database.Cursor.safeString(columnIndex: Int): String =
+        if (isNull(columnIndex)) "" else getString(columnIndex).orEmpty()
 }

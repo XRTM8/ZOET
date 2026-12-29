@@ -2,11 +2,17 @@
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
+use std::collections::HashSet;
+use url::Url;
+
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+const MAX_INTRO_SECS: f64 = 86_400.0;
+const MAX_DURATION_SECS: f64 = 360_000.0;
 
 pub fn text(value: &Value, key: &str) -> String {
-    match &value[key] {
-        Value::String(v) => v.clone(),
-        Value::Number(v) => v.to_string(),
+    match value.get(key) {
+        Some(Value::String(v)) => v.trim().to_owned(),
+        Some(Value::Number(v)) => v.to_string(),
         _ => String::new(),
     }
 }
@@ -21,7 +27,7 @@ pub fn first_text(value: &Value, keys: &[&str]) -> String {
 pub fn rows(value: &Value) -> Vec<Value> {
     value
         .as_array()
-        .or_else(|| value["data"].as_array())
+        .or_else(|| value.get("data").and_then(Value::as_array))
         .cloned()
         .unwrap_or_default()
 }
@@ -33,7 +39,8 @@ fn percent_encode_component(input: &str) -> String {
             out.push(b as char);
         } else {
             out.push('%');
-            out.push_str(&format!("{b:02X}"));
+            out.push(HEX_UPPER[(b >> 4) as usize] as char);
+            out.push(HEX_UPPER[(b & 0x0f) as usize] as char);
         }
     }
     out
@@ -47,15 +54,34 @@ pub fn search_keyword(value: &str) -> String {
 pub fn parse_id(raw: &str) -> Option<&str> {
     raw.trim()
         .strip_prefix("cinemana:")
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|id| is_valid_numeric_id(id))
+}
+
+pub fn is_valid_numeric_id(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 20
+        && raw.bytes().all(|b| b.is_ascii_digit())
+        && raw.bytes().any(|b| b != b'0')
+}
+
+pub fn is_movie(item: &Value) -> bool {
+    text(item, "kind") == "1"
+        || text(item, "mediaType").eq_ignore_ascii_case("movie")
+        || text(item, "type").eq_ignore_ascii_case("movie")
+        || (text(item, "rootSeries") == "0" && text(item, "kind") != "2")
 }
 
 pub fn root_id(item: &Value) -> String {
     let root = text(item, "rootSeries");
-    if !root.is_empty() && root != "0" {
+    if is_valid_numeric_id(&root) {
         root
     } else {
-        text(item, "nb")
+        let nb = text(item, "nb");
+        if is_valid_numeric_id(&nb) {
+            nb
+        } else {
+            String::new()
+        }
     }
 }
 
@@ -69,16 +95,42 @@ pub fn is_placeholder_image(url: &str) -> bool {
 
 pub fn clean_image_url(raw: &str) -> String {
     let trimmed = raw.trim();
-    if is_placeholder_image(trimmed) {
+    if is_placeholder_image(trimmed) || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return String::new();
     }
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    let candidate = if let Some(rest) = trimmed.strip_prefix("//") {
+        format!("https://{rest}")
+    } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         trimmed.to_owned()
     } else if trimmed.starts_with('/') {
         format!("https://cnth2.shabakaty.com{trimmed}")
+    } else if let Some((scheme, _)) = trimmed.split_once(':') {
+        if scheme.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.') {
+            // Reject javascript:, data:, file:, ftp:, etc.
+            return String::new();
+        }
+        format!("https://cnth2.shabakaty.com/{}", trimmed.trim_start_matches("./"))
     } else {
-        format!("https://cnth2.shabakaty.com/{trimmed}")
+        format!("https://cnth2.shabakaty.com/{}", trimmed.trim_start_matches("./"))
+    };
+    let Ok(mut parsed) = Url::parse(&candidate) else {
+        return String::new();
+    };
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return String::new();
     }
+    if parsed.scheme() == "http"
+        && parsed
+            .host_str()
+            .is_some_and(|h| h == "shabakaty.com" || h.ends_with(".shabakaty.com"))
+    {
+        let _ = parsed.set_scheme("https");
+    }
+    parsed.to_string()
 }
 
 pub fn artwork(item: &Value) -> String {
@@ -102,7 +154,7 @@ pub fn card_artwork(item: &Value) -> String {
 }
 
 pub fn normalize_sort_code(raw: &str, for_category: bool) -> &'static str {
-    match raw.trim() {
+    match raw.trim().to_ascii_lowercase().as_str() {
         "desc" | "latest" | "default" => "desc",
         "asc" => "asc",
         "r_desc" | "year_desc" | "year" => "r_desc",
@@ -134,29 +186,70 @@ pub fn episode_flag_label(ep_num: &str, flag: &str) -> String {
 }
 
 pub fn parse_intro_ranges(raw: &Value) -> Vec<Value> {
-    let Some(arr) = raw.as_array() else {
+    parse_intro_ranges_bounded(raw, None)
+}
+
+pub fn parse_intro_ranges_bounded(raw: &Value, duration_secs: Option<f64>) -> Vec<Value> {
+    let entries: Vec<&Value> = if let Some(arr) = raw.as_array() {
+        arr.iter().collect()
+    } else if raw.is_object() {
+        vec![raw]
+    } else {
         return vec![];
     };
-    let mut ranges = Vec::new();
-    for entry in arr {
+    let max_end = duration_secs
+        .filter(|d| d.is_finite() && *d >= 60.0 && *d <= MAX_DURATION_SECS)
+        .unwrap_or(MAX_INTRO_SECS);
+    let mut parsed: Vec<(f64, f64)> = Vec::new();
+    for entry in entries {
+        if !entry.is_object() {
+            continue;
+        }
         let start = text(entry, "start").parse::<f64>().unwrap_or(-1.0);
         let end = text(entry, "end").parse::<f64>().unwrap_or(-1.0);
-        if start.is_finite() && end.is_finite() && start >= 0.0 && end > start + 1.0 {
-            ranges.push(json!({ "start": start, "end": end }));
+        if !start.is_finite() || !end.is_finite() || start < 0.0 || start >= max_end {
+            continue;
+        }
+        let clamped_end = end.min(max_end);
+        if clamped_end > start + 1.0 {
+            parsed.push((start, clamped_end));
         }
     }
-    ranges.sort_by(|a, b| {
-        a["start"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&b["start"].as_f64().unwrap_or(0.0))
-    });
-    ranges
+    parsed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(parsed.len());
+    for (start, end) in parsed {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 + 0.5 {
+                if end > last.1 {
+                    last.1 = end;
+                }
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    merged
+        .into_iter()
+        .map(|(start, end)| json!({ "start": start, "end": end }))
+        .collect()
+}
+
+pub fn is_hdr_hint(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("hdr") || lower.contains("dolby vision") || lower.contains("dovi")
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| tok == "dv")
 }
 
 pub fn format_quality_label(raw: &str) -> String {
+    format_quality_label_with_hdr(raw, is_hdr_hint(raw))
+}
+
+fn format_quality_label_with_hdr(raw: &str, hdr: bool) -> String {
     let h = stream_quality_rank(raw);
-    match h {
+    let base = match h {
+        4320 => "8K".to_owned(),
         2160 => "4K".to_owned(),
         0 => {
             if raw.trim().is_empty() {
@@ -166,6 +259,11 @@ pub fn format_quality_label(raw: &str) -> String {
             }
         }
         _ => format!("{h}p"),
+    };
+    if hdr && h > 0 && !base.to_ascii_lowercase().contains("hdr") {
+        format!("{base} HDR")
+    } else {
+        base
     }
 }
 
@@ -253,45 +351,100 @@ pub fn extract_actors(item: &Value) -> Vec<String> {
 
 pub fn extract_imdb_id(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
-    if let Some(pos) = lower.find("tt") {
-        let digits: String = lower[pos + 2..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
-        if digits.len() >= 6 {
-            return format!("tt{digits}");
-        }
-    }
-    if lower.contains("myanimelist.net/anime/") {
-        if let Some(pos) = lower.find("/anime/") {
-            let digits: String = lower[pos + 7..]
+    let bytes = lower.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("tt") {
+        let pos = search_from + rel;
+        let boundary_before = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        if boundary_before {
+            let digits: String = lower[pos + 2..]
                 .chars()
                 .take_while(char::is_ascii_digit)
                 .collect();
-            if !digits.is_empty() {
-                return format!("mal:{digits}");
+            let after = pos + 2 + digits.len();
+            let boundary_after = after >= bytes.len() || !bytes[after].is_ascii_alphanumeric();
+            if (6..=10).contains(&digits.len()) && boundary_after {
+                return format!("tt{digits}");
             }
+        }
+        search_from = pos + 2;
+    }
+    if let Some(pos) = lower.find("myanimelist.net/anime/") {
+        let digits: String = lower[pos + 22..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if (1..=10).contains(&digits.len()) {
+            return format!("mal:{digits}");
         }
     }
     String::new()
 }
 
 pub fn extract_audio_lang(item: &Value) -> String {
-    let langs = &item["videoLanguages"];
+    let Some(langs) = item.get("videoLanguages") else {
+        return String::new();
+    };
     if langs.is_object() {
         first_text(langs, &["en_title", "ar_title"])
     } else if let Some(s) = langs.as_str() {
         s.trim().to_owned()
+    } else if let Some(arr) = langs.as_array() {
+        arr.iter()
+            .find_map(|entry| {
+                if let Some(s) = entry.as_str() {
+                    let t = s.trim();
+                    (!t.is_empty()).then(|| t.to_owned())
+                } else if entry.is_object() {
+                    let t = first_text(entry, &["en_title", "ar_title"]);
+                    (!t.is_empty()).then_some(t)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default()
     } else {
         String::new()
     }
 }
 
+fn normalize_year(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(y) = trimmed.parse::<u32>() {
+        if (1900..=2035).contains(&y) {
+            return y.to_string();
+        }
+        return String::new();
+    }
+    if trimmed.len() >= 4 && trimmed.bytes().take(4).all(|b| b.is_ascii_digit()) {
+        let sep = trimmed.as_bytes().get(4).copied();
+        if matches!(sep, Some(b'-' | b'/' | b' ')) {
+            if let Ok(y) = trimmed[..4].parse::<u32>() {
+                if (1900..=2035).contains(&y) {
+                    return y.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn normalize_rating(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    match trimmed.parse::<f64>() {
+        Ok(val) if val.is_finite() && val > 0.0 && val <= 10.0 => trimmed.to_owned(),
+        Ok(_) => String::new(),
+        Err(_) => String::new(),
+    }
+}
+
 pub fn card(item: &Value) -> Value {
-    let movie = text(item, "kind") == "1"
-        || text(item, "mediaType") == "movie"
-        || text(item, "type") == "movie"
-        || (text(item, "rootSeries") == "0" && text(item, "kind") != "2");
+    let movie = is_movie(item);
+    let nb = text(item, "nb");
+    let valid_nb = is_valid_numeric_id(&nb);
     let primary_title = title(item);
     let mut aliases: Vec<String> = Vec::new();
     for key in ["ar_title", "en_title", "other_title"] {
@@ -303,15 +456,11 @@ pub fn card(item: &Value) -> Value {
     let genres = extract_genres(item);
     let imdb_id = extract_imdb_id(&first_text(item, &["imdbUrlRef", "imdbUrl", "imdbId"]));
     let audio_lang = extract_audio_lang(item);
-    let raw_year = text(item, "year");
-    let year = raw_year
-        .parse::<u32>()
-        .ok()
-        .filter(|&y| (1900..=2035).contains(&y))
-        .map(|y| y.to_string())
-        .unwrap_or_default();
+    let year = normalize_year(&text(item, "year"));
+    let rating = normalize_rating(&text(item, "stars"));
+    let root = root_id(item);
     let mut obj = json!({
-        "url": format!("cinemana:{}", text(item, "nb")),
+        "url": if valid_nb { format!("cinemana:{nb}") } else { String::new() },
         "title": primary_title,
         "ar_title": text(item, "ar_title"),
         "en_title": text(item, "en_title"),
@@ -325,8 +474,8 @@ pub fn card(item: &Value) -> Value {
         "mediaType": if movie { "movie" } else { "series" },
         "type": if movie { "movie" } else { "series" },
         "year": year,
-        "rating": text(item, "stars"),
-        "seriesUrl": if movie { String::new() } else { format!("cinemana:{}", root_id(item)) }
+        "rating": rating,
+        "seriesUrl": if movie || root.is_empty() { String::new() } else { format!("cinemana:{root}") }
     });
     if !imdb_id.is_empty() {
         obj["imdbId"] = json!(imdb_id);
@@ -352,6 +501,19 @@ pub fn paginated(items: Vec<Value>, page: u32, key: &str, size: usize) -> Value 
     result
 }
 
+pub fn parse_duration_secs(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0" {
+        return None;
+    }
+    let val = trimmed.parse::<f64>().ok()?;
+    if val.is_finite() && val > 0.0 && val <= MAX_DURATION_SECS {
+        Some(val)
+    } else {
+        None
+    }
+}
+
 pub fn format_duration(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "0" {
@@ -365,12 +527,13 @@ pub fn format_duration(raw: &str) -> String {
     {
         return trimmed.to_owned();
     }
-    let Ok(val) = trimmed.parse::<f64>() else {
-        return trimmed.to_owned();
+    let Some(val) = parse_duration_secs(trimmed) else {
+        return if trimmed.parse::<f64>().is_ok() {
+            String::new()
+        } else {
+            trimmed.to_owned()
+        };
     };
-    if !val.is_finite() || val <= 0.0 {
-        return String::new();
-    }
     let total_secs = val.round() as u64;
     if total_secs < 60 {
         return String::new();
@@ -420,17 +583,37 @@ pub fn dedupe_key_title(title: &str) -> String {
             out.push(mapped);
         }
     }
-    let trimmed = out.trim();
-    for suffix in [" مدبلج", " مترجم", " dubbed", " dub", " subbed", " sub"] {
-        if let Some(stripped) = trimmed.strip_suffix(suffix) {
-            return stripped.trim().to_owned();
+    let mut trimmed = out.trim();
+    loop {
+        let mut stripped_any = false;
+        for suffix in [
+            " المدبلج",
+            " المترجم",
+            " مدبلجه",
+            " مترجمه",
+            " مدبلج",
+            " مترجم",
+            " dubbed",
+            " subbed",
+            " dub",
+            " sub",
+        ] {
+            if let Some(stripped) = trimmed.strip_suffix(suffix) {
+                trimmed = stripped.trim();
+                stripped_any = true;
+                break;
+            }
+        }
+        if !stripped_any {
+            break;
         }
     }
     trimmed.to_owned()
 }
 
 pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
-    if !info.is_object() || text(info, "nb").is_empty() {
+    let nb = text(info, "nb");
+    if !info.is_object() || !is_valid_numeric_id(&nb) {
         return json!({ "error": "بيانات المسلسل غير متاحة", "isSuccess": false });
     }
     let mut result = card(info);
@@ -443,9 +626,18 @@ pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
     }
     let series_edition = edition(info);
     let series_root = format!("cinemana:{}", root_id(info));
+    let mut seen_eps = HashSet::new();
     let mut episodes: Vec<Value> = rows(season_data)
         .iter()
-        .map(|item| {
+        .filter_map(|item| {
+            let ep_nb = text(item, "nb");
+            if !is_valid_numeric_id(&ep_nb) {
+                return None;
+            }
+            let ep_url = format!("cinemana:{ep_nb}");
+            if !seen_eps.insert(ep_url) {
+                return None;
+            }
             let mut ep = card(item);
             let num = text(item, "episodeNummer");
             let flag = text(item, "episode_flag");
@@ -463,14 +655,26 @@ pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
             } else {
                 label
             });
-            ep
+            Some(ep)
         })
         .collect();
     episodes.sort_by(|a, b| {
-        let num = |v: &Value, k: &str| text(v, k).parse::<f64>().unwrap_or(0.0);
+        let num = |v: &Value, k: &str| {
+            text(v, k)
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .unwrap_or(0.0)
+        };
+        let id_num = |v: &Value| {
+            parse_id(&text(v, "url"))
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(u64::MAX)
+        };
         num(a, "season")
             .total_cmp(&num(b, "season"))
             .then(num(a, "episodeNum").total_cmp(&num(b, "episodeNum")))
+            .then(id_num(a).cmp(&id_num(b)))
     });
     result["episodes"] = json!(episodes);
     result["isSuccess"] = json!(true);
@@ -479,6 +683,9 @@ pub fn normalize_series_detail(info: &Value, season_data: &Value) -> Value {
 
 fn stream_quality_rank(quality: &str) -> u32 {
     let lower = quality.to_ascii_lowercase();
+    if lower.contains("8k") || lower.contains("4320") {
+        return 4320;
+    }
     if lower.contains("4k") || lower.contains("uhd") || lower.contains("2160") {
         return 2160;
     }
@@ -491,101 +698,185 @@ fn stream_quality_rank(quality: &str) -> u32 {
     if lower.contains("720") {
         return 720;
     }
-    lower
-        .split(|c: char| !c.is_ascii_digit())
-        .find_map(|s| s.parse::<u32>().ok())
-        .unwrap_or(0)
+    let mut best = 0u32;
+    let mut prev_tok = "";
+    for tok in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if tok.is_empty() {
+            continue;
+        }
+        let digits = tok.strip_suffix('p').unwrap_or(tok);
+        let is_codec = matches!(
+            tok,
+            "h264" | "x264" | "h265" | "x265" | "av1" | "vp9" | "vp8" | "aac" | "ac3" | "mp4" | "m3u8" | "hdr10"
+        ) || (matches!(prev_tok, "h" | "x" | "hevc" | "av" | "vp")
+            && matches!(digits, "264" | "265" | "1" | "8" | "9"));
+        if !is_codec && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(n) = digits.parse::<u32>() {
+                if (144..=4320).contains(&n) && n > best {
+                    best = n;
+                }
+            }
+        }
+        prev_tok = tok;
+    }
+    best
+}
+
+fn extract_bitrate(file: &Value) -> u64 {
+    for key in ["bitrate", "bandwidth", "bitRate"] {
+        let raw = text(file, key);
+        if let Ok(v) = raw.parse::<u64>() {
+            if v > 0 {
+                return v;
+            }
+        }
+    }
+    0
 }
 
 fn subtitle_lang_rank(lang: &str) -> u8 {
     match lang.to_ascii_lowercase().as_str() {
-        "ar" | "ara" => 0,
-        "en" | "eng" => 1,
+        "ar" | "ara" | "arabic" => 0,
+        "en" | "eng" | "english" => 1,
         _ => 2,
     }
 }
 
+fn normalize_subtitle_lang(raw: &str) -> (String, String) {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "ar" | "ara" | "arabic" => ("ar".to_owned(), "العربية".to_owned()),
+        "en" | "eng" | "english" => ("en".to_owned(), "English".to_owned()),
+        _ => (lower, String::new()),
+    }
+}
+
 pub fn normalize_episode_detail(info: &Value, files_data: &Value) -> Result<Value, String> {
-    if !info.is_object() || text(info, "nb").is_empty() {
+    let nb = text(info, "nb");
+    if !info.is_object() || !is_valid_numeric_id(&nb) {
         return Err("بيانات العمل غير متاحة".to_owned());
     }
     let mut result = card(info);
+    let raw_duration = first_text(info, &["duration", "time"]);
+    let duration_secs = parse_duration_secs(&raw_duration);
     result["poster"] = json!(artwork(info));
     result["story"] = json!(first_text(info, &["ar_content", "en_content"]));
-    result["duration"] = json!(format_duration(&first_text(info, &["duration", "time"])));
-    let is_movie = text(info, "kind") == "1"
-        || text(info, "mediaType") == "movie"
-        || text(info, "type") == "movie"
-        || (text(info, "rootSeries") == "0" && text(info, "kind") != "2");
-    result["type"] = json!(if is_movie { "movie" } else { "episode" });
-    result["mediaType"] = json!(if is_movie { "movie" } else { "series" });
-    if is_movie {
+    result["duration"] = json!(format_duration(&raw_duration));
+    let is_movie_item = is_movie(info);
+    result["type"] = json!(if is_movie_item { "movie" } else { "episode" });
+    result["mediaType"] = json!(if is_movie_item { "movie" } else { "series" });
+    if is_movie_item {
         result["seriesUrl"] = json!("");
     }
-    let intros = parse_intro_ranges(&info["introSkipping"]);
+    let intros = parse_intro_ranges_bounded(&info["introSkipping"], duration_secs);
     if !intros.is_empty() {
         result["introRanges"] = json!(intros);
     }
-    let mut seen_streams = std::collections::HashSet::new();
+    let mut seen_streams = HashSet::new();
     let mut streams: Vec<Value> = rows(files_data)
         .iter()
         .filter_map(|file| {
-            let container = text(file, "container").to_lowercase();
-            let url = text(file, "videoUrl");
-            if crate::security::safe_media(&url).is_none()
-                || !["mp4", "m3u8", "hls"].contains(&container.as_str())
-                || !seen_streams.insert(url.clone())
-            {
+            let container = text(file, "container").to_ascii_lowercase();
+            let raw_url = text(file, "videoUrl");
+            let parsed_url = crate::security::safe_media(&raw_url)?;
+            let url_path_lower = parsed_url.path().to_ascii_lowercase();
+            let is_hls = container == "m3u8"
+                || container == "hls"
+                || url_path_lower.ends_with(".m3u8");
+            let is_mp4 = container == "mp4" || url_path_lower.ends_with(".mp4");
+            if !is_hls && !is_mp4 {
                 return None;
             }
-            let raw_q = first_text(file, &["resolution"]);
-            let label = format_quality_label(&raw_q);
+            let normalized_url = parsed_url.as_str().to_owned();
+            if !seen_streams.insert(normalized_url.clone()) {
+                return None;
+            }
+            let raw_q = first_text(file, &["resolution", "name"]);
+            let hdr_bool = file
+                .get("hdr")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || is_hdr_hint(&raw_q)
+                || is_hdr_hint(&first_text(file, &["dynamicRange", "colorSpace"]))
+                || is_hdr_hint(&url_path_lower);
+            let label = format_quality_label_with_hdr(&raw_q, hdr_bool);
             let height = stream_quality_rank(&raw_q);
+            let bitrate = extract_bitrate(file);
             let mut stream = json!({
                 "quality": label,
                 "height": height,
-                "url": url,
+                "url": normalized_url,
                 "provider": "cinemana"
             });
-            if container == "m3u8" || container == "hls" {
+            if hdr_bool {
+                stream["hdr"] = json!(true);
+            }
+            if bitrate > 0 {
+                stream["bitrate"] = json!(bitrate);
+            }
+            if is_hls {
                 stream["type"] = json!("hls");
             }
             Some(stream)
         })
         .collect();
     streams.sort_by(|a, b| {
-        let ha = a["height"].as_u64().unwrap_or(0);
-        let hb = b["height"].as_u64().unwrap_or(0);
+        let ha = a.get("height").and_then(Value::as_u64).unwrap_or(0);
+        let hb = b.get("height").and_then(Value::as_u64).unwrap_or(0);
+        let hdr_a = a.get("hdr").and_then(Value::as_bool).unwrap_or(false);
+        let hdr_b = b.get("hdr").and_then(Value::as_bool).unwrap_or(false);
+        let ba = a.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
+        let bb = b.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
+        let ua = a.get("url").and_then(Value::as_str).unwrap_or("");
+        let ub = b.get("url").and_then(Value::as_str).unwrap_or("");
         hb.cmp(&ha)
+            .then(hdr_b.cmp(&hdr_a))
+            .then(bb.cmp(&ba))
+            .then(ua.cmp(ub))
     });
     if streams.is_empty() {
         return Err("روابط سينمانا غير متاحة على شبكتك".to_owned());
     }
-    let mut seen_subs = std::collections::HashSet::new();
+    let mut seen_subs = HashSet::new();
     let mut subtitles: Vec<Value> = rows(&info["translations"])
         .iter()
         .filter_map(|track| {
-            let url = text(track, "file");
-            if text(track, "extention").to_lowercase() != "vtt"
-                || crate::security::safe_subtitle(&url).is_none()
-                || !seen_subs.insert(url.clone())
-            {
+            let raw_url = text(track, "file");
+            let parsed_url = crate::security::safe_subtitle(&raw_url)?;
+            let ext = first_text(track, &["extention", "extension"]).to_ascii_lowercase();
+            let path_is_vtt = parsed_url.path().to_ascii_lowercase().ends_with(".vtt");
+            if ext != "vtt" && !(ext.is_empty() && path_is_vtt) {
                 return None;
             }
-            let lang = text(track, "type");
-            let label = match lang.as_str() {
-                "ar" => "العربية".to_owned(),
-                "en" => "English".to_owned(),
-                _ => text(track, "name"),
+            let normalized_url = parsed_url.as_str().to_owned();
+            if !seen_subs.insert(normalized_url.clone()) {
+                return None;
+            }
+            let raw_lang = text(track, "type");
+            let (lang, default_label) = normalize_subtitle_lang(&raw_lang);
+            let label = if !default_label.is_empty() {
+                default_label
+            } else {
+                let name = text(track, "name");
+                if !name.is_empty() {
+                    name
+                } else {
+                    lang.clone()
+                }
             };
-            Some(json!({ "url": url, "lang": lang, "label": label }))
+            Some(json!({ "url": normalized_url, "lang": lang, "label": label }))
         })
         .collect();
-    subtitles.sort_by_key(|sub| subtitle_lang_rank(&text(sub, "lang")));
+    subtitles.sort_by(|a, b| {
+        subtitle_lang_rank(&text(a, "lang"))
+            .cmp(&subtitle_lang_rank(&text(b, "lang")))
+            .then(text(a, "label").cmp(&text(b, "label")))
+            .then(text(a, "url").cmp(&text(b, "url")))
+    });
     result["directStreams"] = json!(streams);
     result["servers"] = json!([]);
     result["subtitles"] = json!(subtitles);
-    if is_movie {
+    if is_movie_item {
         result["episodeNum"] = json!("");
         result["season"] = json!("");
         result["title"] = json!(title(info));

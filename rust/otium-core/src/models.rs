@@ -24,20 +24,32 @@ pub enum MediaKind {
 pub struct MediaCard {
     pub url: String,
     pub title: String,
+    #[serde(default)]
     pub ar_title: String,
+    #[serde(default)]
     pub en_title: String,
+    #[serde(default)]
     pub other_title: String,
+    #[serde(default)]
     pub thumbnail: String,
+    #[serde(default)]
     pub artwork: String,
+    #[serde(default)]
     pub series_title: String,
     pub source: ProviderKind,
+    #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default)]
     pub edition: String,
+    #[serde(default)]
     pub media_type: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default)]
     pub kind: String,
+    #[serde(default)]
     pub year: String,
+    #[serde(default)]
     pub rating: String,
+    #[serde(default)]
     pub series_url: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub genres: Vec<String>,
@@ -51,9 +63,15 @@ pub struct MediaCard {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StreamSource {
     pub quality: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hdr: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bitrate: Option<u64>,
     pub url: String,
     pub provider: String,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub stream_type: Option<String>,
 }
 

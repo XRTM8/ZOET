@@ -3,8 +3,10 @@ package com.otium.zoet.data
 import com.krmzi.app.RustApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -12,7 +14,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -25,11 +29,13 @@ class ZoetRepository {
     private suspend inline fun <T> safeNetworkCall(crossinline block: suspend () -> T): Result<T> =
         withContext(Dispatchers.IO) {
             try {
-                Result.success(withTimeout(15_000L) { block() })
+                Result.success(withTimeout(REQUEST_TIMEOUT_MS) { block() })
+            } catch (_: TimeoutCancellationException) {
+                Result.failure(IOException("انتهت مهلة الاتصال بالمصدر"))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Result.failure(e)
+                Result.failure(IOException(friendlyErrorMessage(e), e))
             }
         }
 
@@ -37,22 +43,30 @@ class ZoetRepository {
         URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
     suspend fun fetchHome(kind: String, page: Int, sort: String = "desc", genre: String = "all"): Result<CataloguePage> = safeNetworkCall {
+        val safePage = page.coerceAtLeast(1)
         val base = if (kind == "movies") "/api/episodes" else "/api/series"
         val sortParam = encodeParam(sort.ifBlank { "desc" })
         val genrePart = if (genre.isNotBlank() && genre != "all") "&genre=${encodeParam(genre)}" else ""
-        val endpoint = "$base?page=$page&sort=$sortParam$genrePart"
+        val endpoint = "$base?page=$safePage&sort=$sortParam$genrePart"
         val raw = RustApi.request(endpoint)
-        parseCataloguePage(raw, kind, page)
+        parseCataloguePage(raw, kind, safePage)
     }
 
     suspend fun search(query: String, page: Int = 1): Result<CataloguePage> = safeNetworkCall {
-        val encoded = encodeParam(query.trim())
-        val raw = RustApi.request("/api/search?q=$encoded&page=$page")
-        parseCataloguePage(raw, "series", page)
+        val trimmed = query.trim()
+        val safePage = page.coerceAtLeast(1)
+        if (trimmed.isEmpty()) {
+            return@safeNetworkCall CataloguePage(items = emptyList(), page = safePage, hasNext = false)
+        }
+        val encoded = encodeParam(trimmed)
+        val raw = RustApi.request("/api/search?q=$encoded&page=$safePage")
+        parseCataloguePage(raw, "series", safePage)
     }
 
     suspend fun fetchDetail(url: String, kind: String): Result<DetailData> = safeNetworkCall {
-        val encoded = encodeParam(url)
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) error("رابط العمل غير صالح")
+        val encoded = encodeParam(trimmed)
         val endpoint = if (kind == "movies" || kind == "movie") {
             "/api/episode/detail?url=$encoded"
         } else {
@@ -65,16 +79,20 @@ class ZoetRepository {
     suspend fun fetchCategories(): Result<List<CategoryItem>> = safeNetworkCall {
         val raw = RustApi.request("/api/categories")
         val root = json.parseToJsonElement(raw).asObjectOrNull() ?: return@safeNetworkCall emptyList()
+        val err = root.str("error")
+        if (!err.isNullOrEmpty()) error(err)
         root["categories"].asArrayOrNull()?.mapNotNull { el ->
             val obj = el.asObjectOrNull() ?: return@mapNotNull null
             val id = obj.str("id").orEmpty()
             val name = obj.str("name").orEmpty()
             if (id.isNotEmpty() && name.isNotEmpty()) CategoryItem(id = id, name = name) else null
-        }.orEmpty()
+        }.orEmpty().distinctBy { it.id }
     }
 
     suspend fun fetchEpisodeMedia(url: String, fresh: Boolean = false): Result<EpisodeMedia> = safeNetworkCall {
-        val encoded = encodeParam(url)
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) error("رابط الحلقة غير صالح")
+        val encoded = encodeParam(trimmed)
         val suffix = if (fresh) "&fresh=1" else ""
         val raw = RustApi.request("/api/episode/detail?url=$encoded$suffix")
         val root = json.parseToJsonElement(raw).asObjectOrNull()
@@ -89,9 +107,11 @@ class ZoetRepository {
     }
 
     suspend fun fetchSimilar(url: String, defaultKind: String = "series"): Result<List<CatalogueItem>> = safeNetworkCall {
-        val encoded = encodeParam(url)
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return@safeNetworkCall emptyList()
+        val encoded = encodeParam(trimmed)
         val raw = RustApi.request("/api/similar?url=$encoded")
-        parseCataloguePage(raw, defaultKind, 1).items
+        parseCataloguePage(raw, defaultKind, 1).items.filterNot { it.url == trimmed }
     }
 
     internal fun parseCataloguePage(raw: String, defaultKind: String, requestedPage: Int): CataloguePage {
@@ -111,25 +131,24 @@ class ZoetRepository {
             val title = obj.str("title").orEmpty()
             val url = obj.str("url").orEmpty()
             if (title.isEmpty() || url.isEmpty()) return@mapNotNull null
-            val mediaType = obj.str("mediaType")
+            val mediaType = obj.str("mediaType")?.lowercase()
             val resolvedKind = when (mediaType) {
                 "movie" -> "movies"
                 "series" -> "series"
                 else -> defaultKind
             }
+            val poster = listOf(obj.str("thumbnail"), obj.str("artwork"), obj.str("poster"))
+                .firstOrNull { !it.isNullOrBlank() && isSafeHttpUrl(it) }
+                .orEmpty()
             CatalogueItem(
                 id = url,
                 title = title,
-                poster = obj.str("thumbnail")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: obj.str("artwork")
-                    ?: obj.str("poster").orEmpty(),
+                poster = poster,
                 url = url,
                 source = "cinemana",
                 kind = resolvedKind,
-                year = obj.str("year").orEmpty(),
-                rating = obj.str("rating")
-                    ?.takeIf { it != "0" && it != "0.0" }.orEmpty(),
+                year = obj.str("year")?.takeUnless { it == "0" || it.equals("null", true) }.orEmpty(),
+                rating = obj.str("rating")?.takeUnless { isInvalidRating(it) }.orEmpty(),
                 genres = obj["genres"].asArrayOrNull()
                     ?.mapNotNull { it.asPrimitiveOrNull()?.contentOrNull?.trim() }
                     ?.filter { it.isNotEmpty() }
@@ -137,16 +156,18 @@ class ZoetRepository {
                     .orEmpty(),
                 edition = obj.str("edition").orEmpty()
             )
-        }
+        }.distinctBy { it.url }
 
-        val page = root["page"].asPrimitiveOrNull()?.intOrNull ?: requestedPage
-        val hasNext = root["hasNext"].asPrimitiveOrNull()?.booleanOrNull ?: false
-        val nextPage = root["nextPage"].asPrimitiveOrNull()?.intOrNull
+        val page = (root["page"].asPrimitiveOrNull()?.intOrNull ?: requestedPage).coerceAtLeast(1)
+        val rawHasNext = root["hasNext"].asPrimitiveOrNull()?.booleanOrNull ?: false
+        val rawNextPage = root["nextPage"].asPrimitiveOrNull()?.intOrNull
+        val validNextPage = rawNextPage?.takeIf { it > page }
+        val hasNext = rawHasNext && items.isNotEmpty() && (rawNextPage == null || validNextPage != null)
         return CataloguePage(
-            items = items.distinctBy { it.url },
+            items = items,
             page = page,
             hasNext = hasNext,
-            nextPage = nextPage
+            nextPage = if (hasNext) validNextPage else null
         )
     }
 
@@ -163,38 +184,47 @@ class ZoetRepository {
             val epNum = obj.str("episodeNum")?.toIntOrNull()
                 ?: obj["number"].asPrimitiveOrNull()?.intOrNull
                 ?: (idx + 1)
-            val seasonNum = obj.str("season")?.toIntOrNull()
+            val seasonNum = (obj.str("season")?.toIntOrNull()
                 ?: obj["season"].asPrimitiveOrNull()?.intOrNull
-                ?: 1
+                ?: 1).coerceAtLeast(0)
+            val poster = listOf(obj.str("artwork"), obj.str("thumbnail"))
+                .firstOrNull { !it.isNullOrBlank() && isSafeHttpUrl(it) }
+                .orEmpty()
             EpisodeItem(
-                number = epNum,
+                number = epNum.coerceAtLeast(0),
                 season = seasonNum,
-                title = obj.str("title") ?: "الحلقة $epNum",
+                title = obj.str("title")?.takeIf { it.isNotBlank() } ?: "الحلقة $epNum",
                 url = url,
-                poster = obj.str("artwork")
-                    ?: obj.str("thumbnail").orEmpty()
+                poster = poster
             )
-        }.orEmpty().distinctBy { it.url }.sortedWith(compareBy({ it.season }, { it.number }))
+        }.orEmpty()
+            .distinctBy { it.url }
+            .sortedWith(compareBy({ it.season }, { it.number }, { it.url }))
 
         val genres = root["genres"].asArrayOrNull()
             ?.mapNotNull { it.asPrimitiveOrNull()?.contentOrNull?.trim() }
             ?.filter { it.isNotEmpty() }
+            ?.distinct()
             .orEmpty()
 
         val actors = root["actors"].asArrayOrNull()
             ?.mapNotNull { it.asPrimitiveOrNull()?.contentOrNull?.trim() }
             ?.filter { it.isNotEmpty() }
+            ?.distinct()
             ?.take(6)
+            .orEmpty()
+
+        val poster = listOf(root.str("poster"), root.str("artwork"))
+            .firstOrNull { !it.isNullOrBlank() && isSafeHttpUrl(it) }
             .orEmpty()
 
         return DetailData(
             title = root.str("title").orEmpty(),
-            poster = root.str("poster")
-                ?: root.str("artwork").orEmpty(),
+            poster = poster,
             description = root.str("story")
                 ?: root.str("description").orEmpty(),
-            year = root.str("year").orEmpty(),
-            rating = root.str("rating").orEmpty(),
+            year = root.str("year")?.takeUnless { it == "0" || it.equals("null", true) }.orEmpty(),
+            rating = root.str("rating")?.takeUnless { isInvalidRating(it) }.orEmpty(),
             duration = root.str("duration").orEmpty(),
             genres = genres,
             actors = actors,
@@ -207,20 +237,35 @@ class ZoetRepository {
 
     private fun extractIntroRanges(root: JsonObject): List<IntroRange> {
         val arr = root["introRanges"].asArrayOrNull() ?: return emptyList()
-        return arr.mapNotNull { el ->
+        val parsed = arr.mapNotNull { el ->
             val obj = el.asObjectOrNull() ?: return@mapNotNull null
-            val startSec = obj.str("start")?.toDoubleOrNull()
-                ?: obj["start"].asPrimitiveOrNull()?.contentOrNull?.toDoubleOrNull()
+            val startSec = obj["start"].asPrimitiveOrNull()?.doubleOrNull
+                ?: obj.str("start")?.toDoubleOrNull()
                 ?: return@mapNotNull null
-            val endSec = obj.str("end")?.toDoubleOrNull()
-                ?: obj["end"].asPrimitiveOrNull()?.contentOrNull?.toDoubleOrNull()
+            val endSec = obj["end"].asPrimitiveOrNull()?.doubleOrNull
+                ?: obj.str("end")?.toDoubleOrNull()
                 ?: return@mapNotNull null
-            if (startSec >= 0.0 && endSec > startSec + 1.0) {
+            val durationSec = endSec - startSec
+            if (startSec.isFinite() && endSec.isFinite() &&
+                startSec >= 0.0 && durationSec > 1.0 && durationSec <= MAX_INTRO_DURATION_SEC
+            ) {
                 IntroRange(startMs = (startSec * 1000.0).toLong(), endMs = (endSec * 1000.0).toLong())
             } else {
                 null
             }
-        }.sortedBy { it.startMs }
+        }.sortedWith(compareBy({ it.startMs }, { it.endMs }))
+
+        if (parsed.size <= 1) return parsed
+        val merged = mutableListOf<IntroRange>()
+        for (range in parsed) {
+            val last = merged.lastOrNull()
+            if (last != null && range.startMs <= last.endMs) {
+                merged[merged.lastIndex] = last.copy(endMs = maxOf(last.endMs, range.endMs))
+            } else {
+                merged.add(range)
+            }
+        }
+        return merged
     }
 
     private fun extractStreamList(root: JsonObject): List<StreamSource> {
@@ -232,16 +277,23 @@ class ZoetRepository {
         return arr.mapNotNull { el ->
             val obj = el.asObjectOrNull() ?: return@mapNotNull null
             val url = obj.str("url").orEmpty()
-            if (url.isEmpty()) return@mapNotNull null
+            if (!isSafeHttpUrl(url)) return@mapNotNull null
+            val declaredKind = obj.str("type")?.lowercase().orEmpty()
+            val resolvedKind = when {
+                declaredKind.isNotEmpty() -> declaredKind
+                url.substringBefore('?').substringBefore('#').endsWith(".m3u8", ignoreCase = true) -> "hls"
+                else -> "mp4"
+            }
             StreamSource(
-                label = obj.str("quality")
-                    ?: obj.str("label")
+                label = obj.str("quality")?.takeIf { it.isNotBlank() }
+                    ?: obj.str("label")?.takeIf { it.isNotBlank() }
                     ?: "تلقائي",
                 url = url,
-                kind = obj.str("type") ?: "mp4",
-                server = obj.str("provider") ?: "cinemana"
+                kind = resolvedKind,
+                server = obj.str("provider")?.takeIf { it.isNotBlank() } ?: "cinemana"
             )
-        }.distinctBy { it.url }.sortedByDescending { src -> qualityRank(src.label) }
+        }.distinctBy { it.url }
+            .sortedWith(compareByDescending<StreamSource> { qualityRank(it.label) })
     }
 
     private fun extractSubtitles(root: JsonObject): List<SubtitleTrack> {
@@ -249,19 +301,12 @@ class ZoetRepository {
         return arr.mapNotNull { el ->
             val obj = el.asObjectOrNull() ?: return@mapNotNull null
             val url = obj.str("url").orEmpty()
-            if (url.isEmpty()) return@mapNotNull null
-            SubtitleTrack(
-                url = url,
-                lang = obj.str("lang") ?: "ar",
-                label = obj.str("label") ?: "العربية"
-            )
-        }.distinctBy { it.url }.sortedBy { sub ->
-            when (sub.lang.lowercase()) {
-                "ar", "ara" -> 0
-                "en", "eng" -> 1
-                else -> 2
-            }
-        }
+            if (!isSafeHttpUrl(url)) return@mapNotNull null
+            val lang = obj.str("lang")?.takeIf { it.isNotBlank() } ?: "ar"
+            val label = obj.str("label")?.takeIf { it.isNotBlank() } ?: "العربية"
+            SubtitleTrack(url = url, lang = lang, label = label)
+        }.distinctBy { it.url }
+            .sortedBy { sub -> subtitleLanguageRank(sub.lang) }
     }
 
     internal fun qualityRank(label: String): Int {
@@ -271,13 +316,70 @@ class ZoetRepository {
             "2k" in lower || "qhd" in lower || "1440" in lower -> 1440
             "fhd" in lower || "1080" in lower -> 1080
             "hd" in lower && "720" in lower -> 720
-            else -> Regex("\\d+").find(lower)?.value?.toIntOrNull() ?: 0
+            "sd" in lower && "480" in lower -> 480
+            else -> Regex("\\d{3,4}").find(lower)?.value?.toIntOrNull()
+                ?: if ("hd" in lower) 720 else if ("sd" in lower) 480 else 0
         }
     }
+
+    internal fun friendlyErrorMessage(throwable: Throwable): String {
+        val msg = throwable.message?.trim().orEmpty()
+        if (msg.isNotEmpty() && containsArabic(msg) && msg.length <= 160) {
+            return msg
+        }
+        val lower = msg.lowercase()
+        return when {
+            throwable is TimeoutCancellationException || "timed out" in lower || "timeout" in lower ->
+                "انتهت مهلة الاتصال بالمصدر"
+            throwable is SerializationException || "json" in lower || "unexpected" in lower ->
+                "استجابة غير صالحة من المصدر"
+            httpForbiddenRegex.containsMatchIn(lower) || "forbidden" in lower ->
+                "تم رفض الوصول أو انتهت صلاحية الرابط"
+            httpNotFoundRegex.containsMatchIn(lower) || "not found" in lower ->
+                "المحتوى غير متوفر حالياً"
+            httpRateLimitRegex.containsMatchIn(lower) || "rate limit" in lower || "too many" in lower ->
+                "طلبات كثيرة جداً، حاول بعد لحظات"
+            httpServerErrorRegex.containsMatchIn(lower) ->
+                "المصدر غير متاح مؤقتاً، حاول لاحقاً"
+            "unknown host" in lower || "dns" in lower || "connect" in lower || "network" in lower || "socket" in lower ->
+                "تعذر الاتصال بالشبكة، تحقق من الإنترنت"
+            throwable is UnsatisfiedLinkError ->
+                "تعذر تحميل محرك التشغيل"
+            else -> "تعذر الاتصال بالمصدر، حاول مرة أخرى"
+        }
+    }
+
+    private fun subtitleLanguageRank(lang: String): Int {
+        val base = lang.lowercase().substringBefore('-').substringBefore('_')
+        return when (base) {
+            "ar", "ara", "arabic" -> 0
+            "en", "eng", "english" -> 1
+            else -> 2
+        }
+    }
+
+    private fun isSafeHttpUrl(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+
+    private fun isInvalidRating(rating: String): Boolean =
+        rating == "0" || rating == "0.0" || rating == "0.00" ||
+            rating.equals("null", ignoreCase = true) || rating.equals("n/a", ignoreCase = true)
+
+    private fun containsArabic(text: String): Boolean =
+        text.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' || it in '\u08A0'..'\u08FF' }
 
     private fun JsonElement?.asObjectOrNull(): JsonObject? = this as? JsonObject
     private fun JsonElement?.asArrayOrNull(): JsonArray? = this as? JsonArray
     private fun JsonElement?.asPrimitiveOrNull(): JsonPrimitive? = this as? JsonPrimitive
     private fun JsonObject.str(key: String): String? =
         this[key].asPrimitiveOrNull()?.contentOrNull?.trim()
+
+    private companion object {
+        const val REQUEST_TIMEOUT_MS = 15_000L
+        const val MAX_INTRO_DURATION_SEC = 600.0
+        val httpForbiddenRegex = Regex("""\b(?:403|410)\b""")
+        val httpNotFoundRegex = Regex("""\b404\b""")
+        val httpRateLimitRegex = Regex("""\b429\b""")
+        val httpServerErrorRegex = Regex("""\b(?:500|502|503|504)\b""")
+    }
 }

@@ -1,23 +1,30 @@
 package com.otium.zoet.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,17 +34,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.otium.zoet.data.CatalogueItem
+import com.otium.zoet.ui.theme.ZoetHairline
+import com.otium.zoet.ui.theme.ZoetMotion
+import com.otium.zoet.ui.theme.ZoetRatingStar
+import com.otium.zoet.ui.theme.ZoetScrim
 import com.otium.zoet.ui.theme.ZoetSurfaceVariant
+import com.otium.zoet.ui.theme.ZoetTextPrimary
+import com.otium.zoet.ui.theme.ZoetTextSecondary
+import com.otium.zoet.ui.theme.ZoetTextTertiary
+import com.otium.zoet.ui.util.ZoetBidi
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -45,43 +66,80 @@ fun PosterCard(
     item: CatalogueItem,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    progress: Float = 0f,
+    badgeOverride: String? = null,
+    subtitleOverride: String? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var showFallback by remember(item.poster) { mutableStateOf(item.poster.isBlank()) }
     var isFocused by remember { mutableStateOf(false) }
 
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.055f else 1f,
+        animationSpec = ZoetMotion.focusSpringFloat(),
+        label = "posterScale"
+    )
+    val frameBorderColor by animateColorAsState(
+        targetValue = if (isFocused) Color.White else ZoetHairline,
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "posterBorder"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isFocused) Color.White else ZoetTextPrimary.copy(alpha = 0.88f),
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "posterTitle"
+    )
+    val yearColor by animateColorAsState(
+        targetValue = if (isFocused) ZoetTextSecondary else ZoetTextTertiary,
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "posterYear"
+    )
+    val posterShape = RoundedCornerShape(12.dp)
+    val topBadge = badgeOverride ?: if (item.edition == "dubbed") "مدبلج" else null
+    val hasValidRating = item.rating.isNotBlank() && item.rating != "0" && item.rating != "0.0"
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val bottomMeta = subtitleOverride ?: item.year
+
     Column(
         modifier = modifier
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-            .tvFocusableItem(
-                shape = RoundedCornerShape(14.dp),
-                focusedScale = 1.05f,
+            .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .combinedClickable(
+                onClick = onClick,
                 onLongClick = if (onLongClick != null) {
                     {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onLongClick()
                     }
-                } else null,
-                onClick = onClick
+                } else null
             )
-            .padding(4.dp)
+            .padding(2.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(ZoetSurfaceVariant),
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(posterShape)
+                .background(ZoetSurfaceVariant)
+                .border(
+                    BorderStroke(if (isFocused) 2.25.dp else 1.dp, frameBorderColor),
+                    posterShape
+                ),
             contentAlignment = Alignment.Center
         ) {
             if (showFallback) {
                 Icon(
                     imageVector = Icons.Default.Movie,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier.size(36.dp)
+                    tint = ZoetTextTertiary.copy(alpha = 0.5f),
+                    modifier = Modifier.size(34.dp)
                 )
             }
             if (item.poster.isNotBlank()) {
@@ -94,61 +152,122 @@ fun PosterCard(
                 }
                 AsyncImage(
                     model = request,
-                    contentDescription = null,
+                    contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     onError = { showFallback = true },
                     onSuccess = { showFallback = false },
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            if (item.edition == "dubbed") {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(8.dp),
+
+            // Crisp dark bottom scrim whenever a rating badge or progress bar sits at the foot
+            if (hasValidRating || clampedProgress > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            )
+                        )
+                )
+            }
+
+            if (!topBadge.isNullOrBlank()) {
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
+                        .padding(7.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(ZoetScrim)
+                        .border(BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "مدبلج",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = topBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            textDirection = if (ZoetBidi.containsArabic(topBadge)) TextDirection.Rtl else TextDirection.Ltr,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.SemiBold,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        maxLines = 1
                     )
                 }
             }
-            if (item.rating.isNotEmpty()) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(8.dp),
+
+            if (hasValidRating) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(8.dp)
+                        .padding(start = 7.dp, bottom = if (clampedProgress > 0.02f) 10.dp else 7.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(ZoetScrim)
+                        .border(BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "★ ${item.rating}",
+                        text = "★",
                         style = MaterialTheme.typography.labelSmall,
+                        color = ZoetRatingStar
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = item.rating,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.SemiBold,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (clampedProgress > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(clampedProgress)
+                            .height(3.dp)
+                            .background(Color.White)
                     )
                 }
             }
         }
+
         Text(
             text = item.title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                textDirection = if (ZoetBidi.containsArabic(item.title)) TextDirection.Rtl else TextDirection.Ltr
+            ),
+            fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Medium,
+            color = titleColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .padding(top = 8.dp, start = 2.dp, end = 2.dp)
+                .padding(top = 10.dp, start = 2.dp, end = 2.dp)
                 .then(if (isFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
         )
-        if (item.year.isNotEmpty()) {
+        if (bottomMeta.isNotBlank()) {
             Text(
-                text = item.year,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = bottomMeta,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    textDirection = if (ZoetBidi.containsArabic(bottomMeta)) TextDirection.Rtl else TextDirection.Ltr
+                ),
+                color = yearColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp)
             )
         }

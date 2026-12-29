@@ -1,6 +1,18 @@
 package com.otium.zoet.ui.player
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -9,9 +21,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,206 +38,279 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SubtitlesOff
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.focusable
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.otium.zoet.data.EpisodeItem
 import com.otium.zoet.data.StreamSource
 import com.otium.zoet.data.SubtitleTrack
+import com.otium.zoet.ui.components.CapsuleStyle
+import com.otium.zoet.ui.components.TvSlidingSegmentedCapsule
 import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.components.tvFocusableItem
+import com.otium.zoet.ui.theme.ZoetBorderStrong
+import com.otium.zoet.ui.theme.ZoetError
+import com.otium.zoet.ui.theme.ZoetHairline
+import com.otium.zoet.ui.theme.ZoetMotion
 import com.otium.zoet.ui.theme.ZoetSurface
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.otium.zoet.ui.theme.ZoetSurfaceRaised
+import com.otium.zoet.ui.theme.ZoetSurfaceSelected
+import com.otium.zoet.ui.theme.ZoetTextSecondary
+import com.otium.zoet.ui.util.ZoetBidi
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
+private val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val RESIZE_LABELS = listOf("ملاءمة", "ملء", "تمديد")
+private val SUBTITLE_SIZE_LABELS = listOf("صغير", "متوسط", "كبير")
+private val SUBTITLE_POS_LABELS = listOf("عادي", "مرتفع")
+private val SLEEP_TIMER_OPTIONS = listOf(0, 15, 30, 60)
+
+private fun formatSpeed(speed: Float): String = when (speed) {
+    1.0f -> "1×"
+    2.0f -> "2×"
+    else -> "${String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')}×"
+}
+
+enum class PlayerOptionsTab(val label: String) {
+    QUALITY("الجودة"),
+    SUBTITLES("الترجمة"),
+    SPEED("السرعة"),
+    ASPECT("العرض"),
+    MORE("المزيد")
+}
+
+/**
+ * Zone 1 — Minimal cinema top bar: Back button + Title (+ optional subtle episode line).
+ * No status badge sprawl, no duplicate clock/quality pills.
+ */
 @Composable
 fun BoxScope.PlayerTopBar(
     title: String,
-    audioBoostEnabled: Boolean,
-    hasSubtitles: Boolean,
-    subtitlesEnabled: Boolean,
-    hasPreviousEpisode: Boolean,
-    hasNextEpisode: Boolean,
-    hasEpisodes: Boolean,
-    hasMultipleQualities: Boolean,
-    sleepTimerMinutes: Int = 0,
-    onBack: () -> Unit,
-    onToggleAudioBoost: () -> Unit,
-    onCycleSleepTimer: () -> Unit = {},
-    onToggleSubtitles: () -> Unit,
-    onPreviousEpisode: () -> Unit,
-    onNextEpisode: () -> Unit,
-    onOpenEpisodesSheet: () -> Unit,
-    onCycleResize: () -> Unit,
-    onOpenQualitySheet: () -> Unit
+    subtitle: String = "",
+    onBack: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.TopCenter)
             .background(
-                Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent))
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.80f),
+                        Color.Black.copy(alpha = 0.28f),
+                        Color.Transparent
+                    )
+                )
             )
-            .padding(horizontal = 28.dp, vertical = 18.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 36.dp, vertical = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            TvPlayerIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "رجوع",
-                onClick = onBack
-            )
+        TvGhostIconButton(
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = "رجوع",
+            sizeDp = 42,
+            onClick = onBack
+        )
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    textDirection = if (ZoetBidi.containsArabic(title)) TextDirection.Rtl else TextDirection.Ltr
+                ),
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                overflow = TextOverflow.Ellipsis
             )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TvPlayerIconButton(
-                icon = Icons.AutoMirrored.Filled.VolumeUp,
-                contentDescription = "تعزيز الصوت",
-                tint = if (audioBoostEnabled) MaterialTheme.colorScheme.primary else Color.White,
-                onClick = onToggleAudioBoost
-            )
-            TvPlayerIconButton(
-                icon = Icons.Default.Bedtime,
-                contentDescription = "مؤقت النوم",
-                tint = if (sleepTimerMinutes > 0) MaterialTheme.colorScheme.primary else Color.White,
-                onClick = onCycleSleepTimer
-            )
-            if (hasSubtitles) {
-                TvPlayerIconButton(
-                    icon = if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
-                    contentDescription = "الترجمة",
-                    onClick = onToggleSubtitles
-                )
-            }
-            if (hasPreviousEpisode) {
-                TvPlayerIconButton(
-                    icon = Icons.Default.SkipPrevious,
-                    contentDescription = "الحلقة السابقة",
-                    onClick = onPreviousEpisode
-                )
-            }
-            if (hasEpisodes) {
-                TvPlayerIconButton(
-                    icon = Icons.AutoMirrored.Filled.List,
-                    contentDescription = "قائمة الحلقات",
-                    onClick = onOpenEpisodesSheet
-                )
-            }
-            if (hasNextEpisode) {
-                TvPlayerIconButton(
-                    icon = Icons.Default.SkipNext,
-                    contentDescription = "الحلقة التالية",
-                    onClick = onNextEpisode
-                )
-            }
-            TvPlayerIconButton(
-                icon = Icons.Default.AspectRatio,
-                contentDescription = "نسبة العرض",
-                onClick = onCycleResize
-            )
-            if (hasMultipleQualities) {
-                TvPlayerIconButton(
-                    icon = Icons.Default.Settings,
-                    contentDescription = "الجودة",
-                    onClick = onOpenQualitySheet
+            if (subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = Color.White.copy(alpha = 0.68f),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        textDirection = if (ZoetBidi.containsArabic(subtitle)) TextDirection.Rtl else TextDirection.Ltr,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
     }
 }
 
+/**
+ * Zone 2 — Calm centered cinema transport: -10s / Play-Pause / +10s floating in open breathing room.
+ */
+@Composable
+fun BoxScope.PlayerCenterTransport(
+    isPlaying: Boolean,
+    playFocusRequester: FocusRequester,
+    onRewind: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onForward: () -> Unit
+) {
+    Row(
+        modifier = Modifier.align(Alignment.Center),
+        horizontalArrangement = Arrangement.spacedBy(28.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TvGhostIconButton(
+            icon = Icons.Default.Replay10,
+            contentDescription = "تأخير 10 ثوان",
+            sizeDp = 50,
+            onClick = onRewind
+        )
+        TvPrimaryPlayButton(
+            isPlaying = isPlaying,
+            modifier = Modifier.focusRequester(playFocusRequester),
+            onClick = onTogglePlayPause
+        )
+        TvGhostIconButton(
+            icon = Icons.Default.Forward10,
+            contentDescription = "تقديم 10 ثوان",
+            sizeDp = 50,
+            onClick = onForward
+        )
+    }
+}
+
+/**
+ * Zone 3 — Calm bottom dock: full-width sleek seekbar with strictly 2 tabular timestamps
+ * (elapsed left, remaining `-MM:SS` right) + ONE balanced single-line control bar.
+ */
 @Composable
 fun BoxScope.PlayerBottomBar(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
+    bufferedPositionMs: Long = 0L,
+    hasPreviousEpisode: Boolean = false,
+    hasNextEpisode: Boolean = false,
+    hasEpisodes: Boolean = false,
+    hasSubtitles: Boolean = false,
+    subtitlesEnabled: Boolean = false,
     onRewind: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onForward: () -> Unit
+    onForward: () -> Unit,
+    onPreviousEpisode: () -> Unit = {},
+    onNextEpisode: () -> Unit = {},
+    onOpenEpisodesSheet: () -> Unit = {},
+    onOpenSubtitlesTab: () -> Unit = {},
+    onOpenOptionsSheet: () -> Unit = {}
 ) {
-    val playFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { playFocus.requestFocus() }
-    }
-
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val rawProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val rawBuffered = if (durationMs > 0L) (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(rawProgress, 1f) else 0f
+    val progress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 120),
+        label = "seekProgress"
+    )
+    val buffered by animateFloatAsState(
+        targetValue = rawBuffered,
+        animationSpec = tween(durationMillis = 180),
+        label = "bufferProgress"
+    )
+    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.BottomCenter)
             .background(
-                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)))
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.45f),
+                        Color.Black.copy(alpha = 0.88f)
+                    )
+                )
             )
-            .padding(horizontal = 28.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(start = 36.dp, end = 36.dp, top = 28.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Sleek seekbar with only 2 tabular timestamps: elapsed left, remaining right
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = formatPlayerTime(positionMs),
-                style = MaterialTheme.typography.labelMedium,
+                text = ZoetBidi.formatTimeMs(positionMs),
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 color = Color.White
             )
+
             var barFocused by remember { mutableStateOf(false) }
+            var trackWidthPx by remember { mutableIntStateOf(0) }
+            val trackHeight by animateDpAsState(
+                targetValue = if (barFocused) 7.dp else 4.dp,
+                animationSpec = tween(120),
+                label = "seekTrackHeight"
+            )
+            val thumbSize by animateDpAsState(
+                targetValue = if (barFocused) 16.dp else 10.dp,
+                animationSpec = tween(120),
+                label = "seekThumbSize"
+            )
+            val thumbPx = with(LocalDensity.current) { thumbSize.toPx() }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(24.dp)
+                    .height(26.dp)
+                    .onSizeChanged { trackWidthPx = it.width }
                     .onFocusChanged { barFocused = it.isFocused }
                     .focusable()
                     .onPreviewKeyEvent { event ->
@@ -240,93 +331,325 @@ fun BoxScope.PlayerBottomBar(
                             else -> false
                         }
                     },
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.CenterStart
             ) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = if (barFocused) Color.White else MaterialTheme.colorScheme.primary,
-                    trackColor = if (barFocused) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.25f),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (barFocused) 8.dp else 4.dp)
-                )
+                        .height(trackHeight)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (barFocused) 0.28f else 0.20f))
+                ) {
+                    if (buffered > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(buffered)
+                                .height(trackHeight)
+                                .background(Color.White.copy(alpha = 0.34f))
+                        )
+                    }
+                    if (progress > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .height(trackHeight)
+                                .background(Color.White)
+                        )
+                    }
+                }
+                if (trackWidthPx > 0) {
+                    val thumbOffset = ((trackWidthPx - thumbPx) * progress).roundToInt().coerceAtLeast(0)
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(thumbOffset, 0) }
+                            .size(thumbSize)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .then(
+                                if (barFocused) {
+                                    Modifier.border(BorderStroke(2.dp, Color.Black.copy(alpha = 0.55f)), CircleShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                }
             }
+
             Text(
-                text = formatPlayerTime(durationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.8f)
+                text = if (durationMs > 0L) "-${ZoetBidi.formatTimeMs(remainingMs)}" else "--:--",
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = Color.White.copy(alpha = 0.78f)
             )
         }
 
-        val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
-        val nowMs = System.currentTimeMillis()
-        val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
-        val clockLabel = if (durationMs > 0L) {
-            "${clockFmt.format(Date(nowMs))}  •  ينتهي ${clockFmt.format(Date(nowMs + remainingMs))}"
-        } else {
-            clockFmt.format(Date(nowMs))
-        }
-
+        // Single calm, balanced control bar (max 4–5 clean actions; secondary toggles live in Options)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = clockLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.72f)
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvPlayerIconButton(
-                    icon = Icons.Default.Replay10,
-                    contentDescription = "تأخير 10 ثوان",
-                    onClick = onRewind
-                )
-                TvPlayerIconButton(
-                    icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
-                    sizeDp = 50,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.focusRequester(playFocus),
-                    onClick = onTogglePlayPause
-                )
-                TvPlayerIconButton(
-                    icon = Icons.Default.Forward10,
-                    contentDescription = "تقديم 10 ثوان",
-                    onClick = onForward
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hasPreviousEpisode) {
+                    TvGhostIconButton(
+                        icon = Icons.Default.SkipPrevious,
+                        contentDescription = "الحلقة السابقة",
+                        sizeDp = 38,
+                        onClick = onPreviousEpisode
+                    )
+                }
+                if (hasEpisodes) {
+                    TvGhostActionPill(
+                        icon = Icons.AutoMirrored.Filled.List,
+                        label = "الحلقات",
+                        onClick = onOpenEpisodesSheet
+                    )
+                }
+                if (hasNextEpisode) {
+                    TvGhostIconButton(
+                        icon = Icons.Default.SkipNext,
+                        contentDescription = "الحلقة التالية",
+                        sizeDp = 38,
+                        onClick = onNextEpisode
+                    )
+                }
+                if (!hasEpisodes && !hasPreviousEpisode && !hasNextEpisode) {
+                    TvGhostActionPill(
+                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        label = if (isPlaying) "إيقاف" else "تشغيل",
+                        onClick = onTogglePlayPause
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hasSubtitles) {
+                    TvGhostActionPill(
+                        icon = if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
+                        label = "الترجمة",
+                        active = subtitlesEnabled,
+                        onClick = onOpenSubtitlesTab
+                    )
+                }
+                TvGhostActionPill(
+                    icon = Icons.Default.Tune,
+                    label = "الإعدادات",
+                    onClick = onOpenOptionsSheet
                 )
             }
-            Spacer(modifier = Modifier.widthIn(min = 90.dp))
         }
     }
 }
 
 @Composable
-private fun TvPlayerIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color = Color.White,
-    containerColor: Color = Color.Black.copy(alpha = 0.68f),
-    sizeDp: Int = 42,
+private fun TvPrimaryPlayButton(
+    isPlaying: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        color = containerColor,
-        shape = CircleShape,
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.09f else 1f,
+        animationSpec = ZoetMotion.focusSpringFloat(),
+        label = "playBtnScale"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(66.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (isFocused) {
+                    Modifier
+                        .border(BorderStroke(2.5.dp, Color.White), CircleShape)
+                        .padding(3.dp)
+                } else {
+                    Modifier
+                }
+            )
+            .clip(CircleShape)
+            .background(Color.White)
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Icon(
+            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+            contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
+            tint = Color.Black,
+            modifier = Modifier.size(34.dp)
+        )
+    }
+}
+
+@Composable
+private fun TvGhostIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    sizeDp: Int = 44,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.08f else 1f,
+        animationSpec = ZoetMotion.focusSpringFloat(),
+        label = "ghostIconScale"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (isFocused) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "ghostIconBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isFocused) Color.White else Color.Transparent,
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "ghostIconBorder"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .size(sizeDp.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(bg)
+            .then(
+                if (borderColor.alpha > 0.01f) Modifier.border(BorderStroke(2.dp, borderColor), CircleShape)
+                else Modifier
+            )
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size((sizeDp * 0.50f).dp)
+        )
+    }
+}
+
+@Composable
+private fun TvGhostActionPill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.05f else 1f,
+        animationSpec = ZoetMotion.focusSpringFloat(),
+        label = "ghostPillScale"
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            isFocused -> Color.White.copy(alpha = 0.22f)
+            active -> Color.White.copy(alpha = 0.14f)
+            else -> Color.Transparent
+        },
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "ghostPillBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (isFocused || active) Color.White else Color.White.copy(alpha = 0.80f),
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "ghostPillFg"
+    )
+    val shape = RoundedCornerShape(20.dp)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(bg)
+            .then(
+                if (isFocused) Modifier.border(BorderStroke(1.75.dp, Color.White), shape)
+                else Modifier
+            )
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Rtl),
+            color = fg,
+            fontWeight = if (isFocused || active) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun BoxScope.SkipIntroCapsule(
+    controlsVisible: Boolean = false,
+    onSkip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bottomPadding by animateDpAsState(
+        targetValue = if (controlsVisible) 132.dp else 44.dp,
+        animationSpec = tween(180),
+        label = "skipIntroOffset"
+    )
+    Surface(
+        color = ZoetSurface.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        modifier = modifier
+            .align(Alignment.BottomEnd)
+            .padding(end = 36.dp, bottom = bottomPadding)
             .tvFocusableItem(
-                shape = CircleShape,
-                focusedScale = 1.12f,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                onClick = onClick
+                shape = RoundedCornerShape(22.dp),
+                focusedScale = 1.05f,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                onClick = onSkip
             )
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = tint)
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Icon(
+                Icons.Default.SkipNext,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "تخطي الشارة",
+                style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Rtl),
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
         }
     }
 }
@@ -335,205 +658,446 @@ private fun TvPlayerIconButton(
 fun BoxScope.NextEpisodeOverlay(
     countdownSeconds: Int? = null,
     onNext: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    nextEpisodeTitle: String = "",
+    totalCountdownSeconds: Int = 10,
+    controlsVisible: Boolean = false
 ) {
+    val bottomPadding by animateDpAsState(
+        targetValue = if (controlsVisible) 132.dp else 44.dp,
+        animationSpec = tween(180),
+        label = "nextEpOffset"
+    )
+    val targetFill = if (countdownSeconds != null && totalCountdownSeconds > 0) {
+        (countdownSeconds.toFloat() / totalCountdownSeconds.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val animatedFill by animateFloatAsState(
+        targetValue = targetFill,
+        animationSpec = tween(durationMillis = 900),
+        label = "nextEpCountdownFill"
+    )
+
     Surface(
         color = ZoetSurface.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, ZoetBorderStrong),
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 28.dp, bottom = 104.dp)
+            .padding(end = 36.dp, bottom = bottomPadding)
+            .widthIn(min = 270.dp, max = 390.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp))
-            ) {
-                Text("إلغاء", color = Color.Gray)
-            }
-            Button(
-                onClick = onNext,
-                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp))
-            ) {
-                val label = if (countdownSeconds != null && countdownSeconds > 0) {
-                    "الحلقة التالية ($countdownSeconds)"
-                } else {
-                    "الحلقة التالية"
-                }
-                Text(label)
-            }
-        }
-    }
-}
-
-@Composable
-fun QualitySelectionSheet(
-    streams: List<StreamSource>,
-    selectedIndex: Int,
-    onSelect: (Int, StreamSource) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val selectedFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { selectedFocus.requestFocus() }
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = ZoetSurface,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .widthIn(min = 280.dp, max = 420.dp)
-                .fillMaxWidth()
-        ) {
-            Column(
+        Column(modifier = Modifier.clip(RoundedCornerShape(18.dp))) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("اختر الجودة", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(4.dp))
-                streams.forEachIndexed { idx, source ->
-                    val rowMod = if (idx == selectedIndex) {
-                        Modifier.focusRequester(selectedFocus)
-                    } else Modifier
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (idx == selectedIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = rowMod
-                            .fillMaxWidth()
-                            .tvFocusableItem(
-                                shape = RoundedCornerShape(12.dp),
-                                focusedScale = 1.02f,
-                                onClick = { onSelect(idx, source) }
-                            )
-                    ) {
-                        Text(
-                            text = source.label.ifEmpty { "جودة ${idx + 1}" },
-                            color = if (idx == selectedIndex) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SubtitleSelectionSheet(
-    subtitles: List<SubtitleTrack>,
-    selectedIndex: Int,
-    sizePreset: Int = 1,
-    positionPreset: Int = 0,
-    onChangeSize: (Int) -> Unit = {},
-    onChangePosition: (Int) -> Unit = {},
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val selectedFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { selectedFocus.requestFocus() }
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = ZoetSurface,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .widthIn(min = 280.dp, max = 420.dp)
-                .fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("اختر الترجمة", style = MaterialTheme.typography.titleMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val sizeLabel = when (sizePreset) {
-                        0 -> "الحجم: صغير"
-                        2 -> "الحجم: كبير"
-                        else -> "الحجم: متوسط"
-                    }
-                    val posLabel = if (positionPreset == 1) "الموقع: مرتفع" else "الموقع: عادي"
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvFocusableItem(
-                                shape = RoundedCornerShape(10.dp),
-                                focusedScale = 1.02f,
-                                onClick = { onChangeSize((sizePreset + 1) % 3) }
-                            )
-                    ) {
-                        Text(sizeLabel, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(10.dp))
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvFocusableItem(
-                                shape = RoundedCornerShape(10.dp),
-                                focusedScale = 1.02f,
-                                onClick = { onChangePosition(if (positionPreset == 0) 1 else 0) }
-                            )
-                    ) {
-                        Text(posLabel, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(10.dp))
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                val offMod = if (selectedIndex < 0) Modifier.focusRequester(selectedFocus) else Modifier
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selectedIndex < 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = offMod
-                        .fillMaxWidth()
-                        .tvFocusableItem(
-                            shape = RoundedCornerShape(12.dp),
-                            focusedScale = 1.02f,
-                            onClick = { onSelect(-1) }
-                        )
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "إيقاف الترجمة",
-                        color = if (selectedIndex < 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(14.dp)
+                        text = if (countdownSeconds != null && countdownSeconds > 0) {
+                            "التالية خلال $countdownSeconds ث"
+                        } else {
+                            "الحلقة التالية"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            textDirection = TextDirection.Rtl,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = Color.White
+                    )
+                    if (nextEpisodeTitle.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = nextEpisodeTitle,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                textDirection = if (ZoetBidi.containsArabic(nextEpisodeTitle)) TextDirection.Rtl else TextDirection.Ltr
+                            ),
+                            color = ZoetTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, ZoetBorderStrong),
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(18.dp))
+                ) {
+                    Text("إلغاء", color = ZoetTextSecondary)
+                }
+                Button(
+                    onClick = onNext,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    ),
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(18.dp), darkGapRing = true)
+                ) {
+                    Text("تشغيل", fontWeight = FontWeight.Bold)
+                }
+            }
+            if (countdownSeconds != null && totalCountdownSeconds > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.14f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedFill)
+                            .height(3.dp)
+                            .background(Color.White)
                     )
                 }
-                subtitles.forEachIndexed { idx, track ->
-                    val isSelected = idx == selectedIndex
-                    val rowMod = if (isSelected) Modifier.focusRequester(selectedFocus) else Modifier
-                    val label = track.label.ifBlank { track.lang.ifBlank { "ترجمة ${idx + 1}" } }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = rowMod
-                            .fillMaxWidth()
-                            .tvFocusableItem(
-                                shape = RoundedCornerShape(12.dp),
-                                focusedScale = 1.02f,
-                                onClick = { onSelect(idx) }
-                            )
+            }
+        }
+    }
+}
+
+@Composable
+fun BoxScope.PlayerErrorOverlay(
+    message: String,
+    hasMultipleQualities: Boolean,
+    retryFocusRequester: FocusRequester,
+    onRetry: () -> Unit,
+    onOpenQualitySheet: () -> Unit
+) {
+    Surface(
+        color = ZoetSurface.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, ZoetBorderStrong),
+        modifier = Modifier
+            .align(Alignment.Center)
+            .widthIn(min = 320.dp, max = 460.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                Icons.Default.ErrorOutline,
+                contentDescription = null,
+                tint = ZoetError,
+                modifier = Modifier.size(36.dp)
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Rtl),
+                color = Color.White
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onRetry,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    ),
+                    modifier = Modifier
+                        .focusRequester(retryFocusRequester)
+                        .tvFocusRing(shape = RoundedCornerShape(22.dp), darkGapRing = true)
+                ) {
+                    Text("إعادة المحاولة", fontWeight = FontWeight.Bold)
+                }
+                if (hasMultipleQualities) {
+                    OutlinedButton(
+                        onClick = onOpenQualitySheet,
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, ZoetBorderStrong),
+                        modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(22.dp))
                     ) {
-                        Text(
-                            text = label,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        Text("تبديل الجودة", color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Unified AMOLED Player Settings sheet with animated sliding capsule tabs.
+ * Keeps Quality, Subtitles (track + style), Speed, Aspect Fit, Audio Boost, and Sleep Timer
+ * cleanly organized out of the video OSD.
+ */
+@Composable
+fun PlayerOptionsSheet(
+    initialTab: PlayerOptionsTab,
+    streams: List<StreamSource>,
+    selectedStreamIndex: Int,
+    subtitles: List<SubtitleTrack>,
+    selectedSubtitleIndex: Int,
+    subtitleSizePreset: Int,
+    subtitlePositionPreset: Int,
+    playbackSpeed: Float,
+    resizeModeIndex: Int,
+    audioBoostEnabled: Boolean,
+    sleepTimerMinutes: Int,
+    onSelectStream: (Int, StreamSource) -> Unit,
+    onSelectSubtitle: (Int) -> Unit,
+    onChangeSubtitleSize: (Int) -> Unit,
+    onChangeSubtitlePosition: (Int) -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectResizeMode: (Int) -> Unit,
+    onToggleAudioBoost: () -> Unit,
+    onSelectSleepTimer: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tabs = remember(streams.size, subtitles.size) {
+        buildList {
+            if (streams.size > 1) add(PlayerOptionsTab.QUALITY)
+            if (subtitles.isNotEmpty()) add(PlayerOptionsTab.SUBTITLES)
+            add(PlayerOptionsTab.SPEED)
+            add(PlayerOptionsTab.ASPECT)
+            add(PlayerOptionsTab.MORE)
+        }
+    }
+    var activeTab by remember(tabs, initialTab) {
+        mutableStateOf(if (initialTab in tabs) initialTab else tabs.first())
+    }
+    val tabIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val tabFocusRequesters = remember(tabs.size) { tabs.map { FocusRequester() } }
+
+    LaunchedEffect(Unit) {
+        runCatching { tabFocusRequesters[tabIndex].requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = ZoetSurface,
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, ZoetBorderStrong),
+            modifier = Modifier
+                .widthIn(min = 420.dp, max = 560.dp)
+                .fillMaxWidth(0.76f)
+                .heightIn(max = 520.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "إعدادات المشغل",
+                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Rtl),
+                        color = Color.White
+                    )
+                    TvGhostIconButton(
+                        icon = Icons.Default.Close,
+                        contentDescription = "إغلاق",
+                        sizeDp = 34,
+                        onClick = onDismiss
+                    )
+                }
+
+                TvSlidingSegmentedCapsule(
+                    options = tabs,
+                    selectedIndex = tabIndex,
+                    label = { it.label },
+                    focusRequesters = tabFocusRequesters,
+                    onSelect = { _, tab -> activeTab = tab },
+                    style = CapsuleStyle.SOLID_LIGHT,
+                    fillWidth = true,
+                    horizontalPadding = 8.dp,
+                    verticalPadding = 8.dp,
+                    cornerRadius = 15.dp
+                )
+
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(100))) },
+                    label = "playerOptionsTab"
+                ) { tab ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 330.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        when (tab) {
+                            PlayerOptionsTab.QUALITY -> {
+                                streams.forEachIndexed { idx, source ->
+                                    val isSelected = idx == selectedStreamIndex
+                                    val label = source.label.ifEmpty { "جودة ${idx + 1}" }
+                                    val is4k = ZoetBidi.is4kLabel(label)
+                                    val kindTag = source.kind.uppercase(Locale.US)
+                                        .takeIf { it == "HLS" || it == "MP4" }.orEmpty()
+                                    SheetOptionRow(
+                                        label = label,
+                                        subtitle = source.server.takeIf { it.isNotBlank() },
+                                        badge = if (is4k) "4K" else kindTag.ifBlank { null },
+                                        selected = isSelected,
+                                        onClick = { onSelectStream(idx, source) }
+                                    )
+                                }
+                            }
+                            PlayerOptionsTab.SUBTITLES -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1.3f),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "الحجم",
+                                            style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                            color = ZoetTextSecondary
+                                        )
+                                        TvSlidingSegmentedCapsule(
+                                            options = listOf(0, 1, 2),
+                                            selectedIndex = subtitleSizePreset.coerceIn(0, 2),
+                                            label = { SUBTITLE_SIZE_LABELS[it] },
+                                            onSelect = { _, p -> onChangeSubtitleSize(p) },
+                                            style = CapsuleStyle.RAISED_DARK,
+                                            fillWidth = true,
+                                            horizontalPadding = 6.dp,
+                                            verticalPadding = 7.dp,
+                                            cornerRadius = 13.dp
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "الموقع",
+                                            style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                            color = ZoetTextSecondary
+                                        )
+                                        TvSlidingSegmentedCapsule(
+                                            options = listOf(0, 1),
+                                            selectedIndex = subtitlePositionPreset.coerceIn(0, 1),
+                                            label = { SUBTITLE_POS_LABELS[it] },
+                                            onSelect = { _, p -> onChangeSubtitlePosition(p) },
+                                            style = CapsuleStyle.RAISED_DARK,
+                                            fillWidth = true,
+                                            horizontalPadding = 6.dp,
+                                            verticalPadding = 7.dp,
+                                            cornerRadius = 13.dp
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                        .height(1.dp)
+                                        .background(ZoetHairline)
+                                )
+                                SheetOptionRow(
+                                    label = "إيقاف الترجمة",
+                                    selected = selectedSubtitleIndex < 0,
+                                    onClick = { onSelectSubtitle(-1) }
+                                )
+                                subtitles.forEachIndexed { idx, track ->
+                                    val isSelected = idx == selectedSubtitleIndex
+                                    val label = track.label.ifBlank { track.lang.ifBlank { "ترجمة ${idx + 1}" } }
+                                    SheetOptionRow(
+                                        label = label,
+                                        badge = track.lang.uppercase(Locale.US)
+                                            .takeIf { it.isNotBlank() && !label.equals(it, ignoreCase = true) },
+                                        selected = isSelected,
+                                        onClick = { onSelectSubtitle(idx) }
+                                    )
+                                }
+                            }
+                            PlayerOptionsTab.SPEED -> {
+                                val selectedIdx = SPEED_OPTIONS.indexOfFirst { abs(it - playbackSpeed) < 0.05f }
+                                    .coerceAtLeast(1)
+                                Text(
+                                    text = "اختر سرعة التشغيل",
+                                    style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                    color = ZoetTextSecondary
+                                )
+                                TvSlidingSegmentedCapsule(
+                                    options = SPEED_OPTIONS,
+                                    selectedIndex = selectedIdx,
+                                    label = ::formatSpeed,
+                                    onSelect = { _, s -> onSelectSpeed(s) },
+                                    style = CapsuleStyle.RAISED_DARK,
+                                    fillWidth = true,
+                                    horizontalPadding = 8.dp,
+                                    verticalPadding = 10.dp,
+                                    cornerRadius = 15.dp
+                                )
+                            }
+                            PlayerOptionsTab.ASPECT -> {
+                                Text(
+                                    text = "نسبة عرض الفيديو",
+                                    style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                    color = ZoetTextSecondary
+                                )
+                                TvSlidingSegmentedCapsule(
+                                    options = listOf(0, 1, 2),
+                                    selectedIndex = resizeModeIndex.coerceIn(0, 2),
+                                    label = { RESIZE_LABELS[it] },
+                                    onSelect = { _, mode -> onSelectResizeMode(mode) },
+                                    style = CapsuleStyle.RAISED_DARK,
+                                    fillWidth = true,
+                                    horizontalPadding = 10.dp,
+                                    verticalPadding = 10.dp,
+                                    cornerRadius = 15.dp
+                                )
+                            }
+                            PlayerOptionsTab.MORE -> {
+                                SheetOptionRow(
+                                    label = "تعزيز الصوت",
+                                    subtitle = if (audioBoostEnabled) "مفعّل (+6 dB)" else "الصوت القياسي",
+                                    icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                    selected = audioBoostEnabled,
+                                    onClick = onToggleAudioBoost
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Bedtime,
+                                        contentDescription = null,
+                                        tint = ZoetTextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "مؤقت النوم",
+                                        style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                        color = ZoetTextSecondary
+                                    )
+                                }
+                                val timerIdx = SLEEP_TIMER_OPTIONS.indexOf(sleepTimerMinutes).coerceAtLeast(0)
+                                TvSlidingSegmentedCapsule(
+                                    options = SLEEP_TIMER_OPTIONS,
+                                    selectedIndex = timerIdx,
+                                    label = { mins -> if (mins == 0) "إيقاف" else "${mins}د" },
+                                    onSelect = { _, mins -> onSelectSleepTimer(mins) },
+                                    style = CapsuleStyle.RAISED_DARK,
+                                    fillWidth = true,
+                                    horizontalPadding = 8.dp,
+                                    verticalPadding = 9.dp,
+                                    cornerRadius = 14.dp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -549,75 +1113,126 @@ fun EpisodesSelectionSheet(
     onSelect: (EpisodeItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val currentIndex = remember(episodes, currentEpisodeNumber) {
+        episodes.indexOfFirst { it.number == currentEpisodeNumber }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0))
     val selectedFocus = remember { FocusRequester() }
+
     LaunchedEffect(Unit) {
         runCatching { selectedFocus.requestFocus() }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             color = ZoetSurface,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, ZoetBorderStrong),
             modifier = Modifier
-                .widthIn(min = 320.dp, max = 480.dp)
-                .fillMaxWidth()
+                .widthIn(min = 360.dp, max = 540.dp)
+                .fillMaxWidth(0.80f)
+                .heightIn(max = 540.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("الحلقات", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(4.dp))
-                episodes.forEach { ep ->
-                    val isCurrent = ep.number == currentEpisodeNumber
-                    val rowMod = if (isCurrent) Modifier.focusRequester(selectedFocus) else Modifier
-                    val label = if (ep.title.isNotBlank()) ep.title else "الحلقة ${ep.number}"
-                    val pct = (episodeProgress[ep.url] ?: 0f).coerceIn(0f, 1f)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = rowMod
-                            .fillMaxWidth()
-                            .tvFocusableItem(
-                                shape = RoundedCornerShape(12.dp),
-                                focusedScale = 1.02f,
-                                onClick = { onSelect(ep) }
-                            )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "م${ep.season} • $label",
-                                    color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "الحلقات",
+                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Rtl),
+                        color = Color.White
+                    )
+                    Text(
+                        text = "${episodes.size}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = ZoetTextSecondary
+                    )
+                }
+
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(episodes, key = { "sheet_ep:${it.url}" }, contentType = { "ep" }) { ep ->
+                        val isCurrent = ep.number == currentEpisodeNumber
+                        val rowMod = if (isCurrent) Modifier.focusRequester(selectedFocus) else Modifier
+                        val label = ZoetBidi.formatEpisodeLabel(
+                            number = ep.number,
+                            title = ep.title,
+                            season = ep.season,
+                            showSeason = true
+                        )
+                        val pct = (episodeProgress[ep.url] ?: 0f).coerceIn(0f, 1f)
+                        val shape = RoundedCornerShape(13.dp)
+                        Surface(
+                            shape = shape,
+                            color = if (isCurrent) Color.White else ZoetSurfaceRaised,
+                            modifier = rowMod
+                                .fillMaxWidth()
+                                .tvFocusableItem(
+                                    shape = shape,
+                                    focusedScale = 1.02f,
+                                    unfocusedBorderColor = if (isCurrent) Color.Transparent else ZoetHairline,
+                                    onClick = { onSelect(ep) }
                                 )
-                                if (pct > 0.02f) {
-                                    Text(
-                                        text = if (pct >= 0.95f) "✓" else "${(pct * 100).toInt()}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            if (pct > 0.02f) {
-                                LinearProgressIndicator(
-                                    progress = { pct },
-                                    color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                    trackColor = Color.White.copy(alpha = 0.18f),
+                        ) {
+                            Column(modifier = Modifier.clip(shape)) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(3.dp)
-                                )
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            textDirection = TextDirection.Rtl
+                                        ),
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) Color.Black else Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (pct > 0.02f) {
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = if (pct >= 0.9f) "✓" else "${(pct * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = if (isCurrent) Color.Black.copy(alpha = 0.7f) else ZoetTextSecondary
+                                        )
+                                    }
+                                }
+                                if (pct > 0.02f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.5.dp)
+                                            .background(
+                                                if (isCurrent) Color.Black.copy(alpha = 0.14f)
+                                                else Color.White.copy(alpha = 0.14f)
+                                            )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(pct)
+                                                .height(2.5.dp)
+                                                .background(if (isCurrent) Color.Black else Color.White)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -627,14 +1242,106 @@ fun EpisodesSelectionSheet(
     }
 }
 
-private fun formatPlayerTime(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val hrs = totalSec / 3600L
-    val mins = (totalSec % 3600L) / 60L
-    val secs = totalSec % 60L
-    return if (hrs > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
-    } else {
-        String.format(Locale.US, "%02d:%02d", mins, secs)
+@Composable
+private fun SheetOptionRow(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    badge: String? = null,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(
+        targetValue = when {
+            selected -> Color.White
+            isFocused -> ZoetSurfaceSelected
+            else -> ZoetSurfaceRaised
+        },
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "sheetOptBg"
+    )
+    val fg = if (selected) Color.Black else Color.White
+    val shape = RoundedCornerShape(13.dp)
+
+    Surface(
+        shape = shape,
+        color = bg,
+        modifier = modifier
+            .fillMaxWidth()
+            .tvFocusableItem(
+                shape = shape,
+                focusedScale = 1.02f,
+                unfocusedBorderColor = if (selected) Color.Transparent else ZoetHairline,
+                onFocusedChanged = { isFocused = it },
+                onClick = onClick
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 15.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+                }
+                Column {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            textDirection = if (ZoetBidi.containsArabic(label)) TextDirection.Rtl else TextDirection.Ltr
+                        ),
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fg.copy(alpha = 0.65f),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!badge.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.12f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = fg
+                        )
+                    }
+                }
+                if (selected) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }

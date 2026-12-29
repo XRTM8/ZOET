@@ -115,3 +115,70 @@ fn rust_host_rejects_arbitrary_upstreams_and_restricts_cors() {
         .request("/api/media?url=https%3A%2F%2F127.0.0.1%2Fsecret", "")
         .starts_with("HTTP/1.1 502"));
 }
+
+#[test]
+fn rust_host_enforces_methods_preflight_head_bounds_and_path_traversal() {
+    let server = Server::start();
+    let send_raw = |raw: &str| -> String {
+        let mut socket = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        socket.write_all(raw.as_bytes()).unwrap();
+        let mut bytes = Vec::new();
+        socket.read_to_end(&mut bytes).unwrap();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+
+    // POST to /api/* must return 405 JSON.
+    let post = send_raw("POST /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+    assert!(post.contains("\"isSuccess\":false"));
+
+    // OPTIONS preflight returns 204 without Content-Length and echoes only allowed Origin.
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let opts = send_raw(&format!(
+        "OPTIONS /api/health HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\nConnection: close\r\n\r\n"
+    ));
+    assert!(opts.starts_with("HTTP/1.1 204"), "{opts}");
+    assert!(opts.contains(&format!("Access-Control-Allow-Origin: {origin}")));
+    assert!(!opts.contains("Content-Length:"));
+
+    // HEAD returns headers with Content-Length and empty body.
+    let head = send_raw("HEAD /test.wasm HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("Content-Length: 8"));
+    assert!(head.ends_with("\r\n\r\n"));
+
+    // Oversized request line returns 413.
+    let huge_req = format!(
+        "GET /{} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "a".repeat(8300)
+    );
+    assert!(send_raw(&huge_req).starts_with("HTTP/1.1 413"));
+
+    // Too many headers returns 400 JSON for /api/*.
+    let many_headers: String = (0..105).map(|i| format!("X-H-{i}: 1\r\n")).collect();
+    let too_many = send_raw(&format!(
+        "GET /api/health HTTP/1.1\r\nHost: localhost\r\n{many_headers}Connection: close\r\n\r\n"
+    ));
+    assert!(too_many.starts_with("HTTP/1.1 400"), "{too_many}");
+    assert!(too_many.contains("\"isSuccess\":false"));
+
+    // Invalid HTTP version rejected with 400.
+    assert!(send_raw("GET /api/health FTP/1.0\r\n\r\n").starts_with("HTTP/1.1 400"));
+
+    // Path traversal & backslash rejected.
+    let trav = server.request("/../../etc/passwd", "");
+    assert!(
+        trav.starts_with("HTTP/1.1 403") || trav.starts_with("HTTP/1.1 404"),
+        "{trav}"
+    );
+    let backslash = server.request("/%5csecret", "");
+    assert!(backslash.starts_with("HTTP/1.1 400"), "{backslash}");
+
+    // Bad genre returns clean 400 JSON.
+    let bad_genre = server.request("/api/series?genre=abc", "");
+    assert!(bad_genre.starts_with("HTTP/1.1 400"), "{bad_genre}");
+    assert!(bad_genre.contains("\"isSuccess\":false"));
+}
