@@ -281,8 +281,11 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                             kind = entry.kind
                                         )
                                         if (entry.episodeUrl.isNotEmpty()) {
-                                            if (detailState.item?.url != item.url && item.kind != "movies") {
-                                                viewModel.loadDetail(item)
+                                            if (item.kind != "movies") {
+                                                activeDetailItem = item
+                                                if (detailState.item?.url != item.url) {
+                                                    viewModel.loadDetail(item)
+                                                }
                                             }
                                             val title = if (entry.episodeNumber > 0) {
                                                 "${entry.title} - ${entry.episodeTitle.ifEmpty { "الحلقة ${entry.episodeNumber}" }}"

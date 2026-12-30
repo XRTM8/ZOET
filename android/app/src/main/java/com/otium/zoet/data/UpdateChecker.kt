@@ -58,7 +58,7 @@ object UpdateChecker {
         val appContext = context.applicationContext
         _downloadState.value = UpdateDownloadState(isDownloading = true, progress = 0f, statusMessage = null)
         downloadJob = downloadScope.launch {
-            val ok = downloadAndInstall(
+            val err = downloadAndInstallDetailed(
                 context = appContext,
                 url = url,
                 expectedSha256 = expectedSha256,
@@ -69,7 +69,7 @@ object UpdateChecker {
             _downloadState.value = UpdateDownloadState(
                 isDownloading = false,
                 progress = 0f,
-                statusMessage = if (ok) null else "تعذر تنزيل التحديث أو التحقق من توقيعه"
+                statusMessage = err
             )
         }
     }
@@ -144,8 +144,15 @@ object UpdateChecker {
         url: String,
         expectedSha256: String = "",
         onProgress: (Float) -> Unit = {}
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (!isTrustedDownloadUrl(url)) return@withContext false
+    ): Boolean = downloadAndInstallDetailed(context, url, expectedSha256, onProgress) == null
+
+    private suspend fun downloadAndInstallDetailed(
+        context: Context,
+        url: String,
+        expectedSha256: String = "",
+        onProgress: (Float) -> Unit = {}
+    ): String? = withContext(Dispatchers.IO) {
+        if (!isTrustedDownloadUrl(url)) return@withContext "تم رفض رابط التحميل (غير موثوق)"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             withContext(Dispatchers.Main) {
@@ -157,7 +164,7 @@ object UpdateChecker {
                     context.startActivity(permIntent)
                 }
             }
-            return@withContext false
+            return@withContext "فعّل صلاحية تثبيت التطبيقات من مصادر غير معروفة ثم أعد المحاولة"
         }
 
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -172,9 +179,10 @@ object UpdateChecker {
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "ZOET-Android/${BuildConfig.VERSION_NAME}")
             }
-            if (conn.responseCode !in 200..299) {
+            val code = conn.responseCode
+            if (code !in 200..299) {
                 runCatching { conn.errorStream?.close() }
-                return@withContext false
+                return@withContext "فشل تحميل التحديث (HTTP $code)"
             }
 
             val total = conn.contentLengthLong
@@ -204,12 +212,13 @@ object UpdateChecker {
             val normalizedHash = parseSha256Digest(expectedSha256)
             if (normalizedHash.isNotEmpty() && !verifyFileSha256(outFile, normalizedHash)) {
                 outFile.delete()
-                return@withContext false
+                return@withContext "ملف التحديث غير مطابق (SHA-256)"
             }
 
-            if (!verifyApkPackageAndSigner(context, outFile)) {
+            val verifyError = verifyApkPackageAndSignerError(context, outFile)
+            if (verifyError != null) {
                 outFile.delete()
-                return@withContext false
+                return@withContext verifyError
             }
 
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
@@ -218,15 +227,15 @@ object UpdateChecker {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             withContext(Dispatchers.Main) {
-                context.startActivity(intent)
+                runCatching { context.startActivity(intent) }
+                    .exceptionOrNull()?.let { e -> "تعذر فتح مثبّت أندرويد: ${e.message ?: e.javaClass.simpleName}" }
             }
-            true
         } catch (e: CancellationException) {
             outFile.delete()
             throw e
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             outFile.delete()
-            false
+            "خطأ أثناء التحديث: ${e.javaClass.simpleName}${e.message?.let { ": $it" }.orEmpty()}"
         } finally {
             conn?.disconnect()
         }
@@ -251,19 +260,28 @@ object UpdateChecker {
         return actual.equals(expectedHex, ignoreCase = true)
     }
 
-    private fun verifyApkPackageAndSigner(context: Context, apkFile: File): Boolean {
+    private fun verifyApkPackageAndSignerError(context: Context, apkFile: File): String? {
         val pm = context.packageManager
-        val installedSigner = getInstalledSignerSha256(pm, context.packageName) ?: return false
+        val installedSigner = getInstalledSignerSha256(pm, context.packageName)
+            ?: return "تعذر قراءة توقيع النسخة المثبّتة"
         val archiveFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             PackageManager.GET_SIGNING_CERTIFICATES
         } else {
             @Suppress("DEPRECATION")
             PackageManager.GET_SIGNATURES
         }
-        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, archiveFlags) ?: return false
-        if (archiveInfo.packageName != context.packageName) return false
-        val archiveSigner = extractSingleSignerSha256(archiveInfo) ?: return false
-        return installedSigner.equals(archiveSigner, ignoreCase = true)
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, archiveFlags)
+            ?: return "تعذر قراءة ملف APK المحمّل"
+        if (archiveInfo.packageName != context.packageName) {
+            return "معرّف الحزمة غير مطابق (${archiveInfo.packageName})"
+        }
+        val archiveSigner = extractSingleSignerSha256(archiveInfo)
+            ?: return "تعذر قراءة توقيع ملف التحديث"
+        return if (installedSigner.equals(archiveSigner, ignoreCase = true)) {
+            null
+        } else {
+            "توقيع التحديث يختلف عن توقيع النسخة المثبّتة"
+        }
     }
 
     private fun getInstalledSignerSha256(pm: PackageManager, packageName: String): String? {
