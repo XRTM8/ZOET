@@ -435,25 +435,16 @@ fun <T> TvSlidingSegmentedCapsule(
  */
 @Composable
 fun rememberTvShimmerBrush(): Brush {
-    val transition = rememberInfiniteTransition(label = "tvShimmer")
-    val shift by transition.animateFloat(
-        initialValue = -300f,
-        targetValue = 900f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "tvShimmerShift"
-    )
-    return Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF101010),
-            Color(0xFF1C1C1C),
-            Color(0xFF101010)
-        ),
-        start = Offset(shift, 0f),
-        end = Offset(shift + 360f, 180f)
-    )
+    // Calm static Obsidian placeholder prevents continuous GPU/CPU contention on TV cold start.
+    return remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF101010),
+                Color(0xFF161616),
+                Color(0xFF101010)
+            )
+        )
+    }
 }
 
 @Composable

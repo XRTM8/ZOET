@@ -18,8 +18,8 @@ class ZoetApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 12
-            maxRequestsPerHost = 6
+            maxRequests = 6
+            maxRequestsPerHost = 4
         }
         val okHttp = OkHttpClient.Builder()
             .dispatcher(dispatcher)

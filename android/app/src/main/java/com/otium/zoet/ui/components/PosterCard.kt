@@ -145,7 +145,7 @@ fun PosterCard(
                 val request = remember(item.poster) {
                     ImageRequest.Builder(context)
                         .data(item.poster)
-                        .size(300, 450)
+                        .size(240, 360)
                         .crossfade(false)
                         .build()
                 }
