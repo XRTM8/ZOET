@@ -171,9 +171,9 @@ fun SettingsSheet(
             shape = RoundedCornerShape(22.dp),
             border = BorderStroke(1.dp, ZoetBorderStrong),
             modifier = Modifier
-                .widthIn(max = 700.dp)
-                .fillMaxWidth(0.88f)
-                .heightIn(max = 600.dp)
+                .widthIn(max = 1040.dp)
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 640.dp)
                 .padding(12.dp)
         ) {
             Column(
@@ -181,7 +181,7 @@ fun SettingsSheet(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -223,8 +223,134 @@ fun SettingsSheet(
                     }
                 }
 
-                // Update card
-                Surface(
+                // Balanced 2-column TV layout (Storage/Backup on left, Updates/Playback on right)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    // Left column: Storage & backup rows
+                    Column(
+                        modifier = Modifier.weight(0.92f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = ZoetSurfaceRaised,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, ZoetHairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                SettingsRow(
+                                    icon = Icons.Default.Upload,
+                                    title = "تصدير نسخة احتياطية",
+                                    subtitle = "حفظ المفضلة والسجل في ملف JSON",
+                                    onClick = {
+                                        runCatching { exportLauncher.launch("zoet-backup.json") }
+                                            .onFailure { statusMessage = "مدير الملفات غير متوفر على هذا التلفاز" }
+                                    }
+                                )
+                                HorizontalDivider(color = ZoetBorder)
+                                SettingsRow(
+                                    icon = Icons.Default.Download,
+                                    title = "استعادة نسخة احتياطية",
+                                    subtitle = "استيراد المفضلة والسجل من ملف",
+                                    onClick = {
+                                        runCatching { importLauncher.launch(arrayOf("application/json", "*/*")) }
+                                            .onFailure { statusMessage = "مدير الملفات غير متوفر على هذا التلفاز" }
+                                    }
+                                )
+                                HorizontalDivider(color = ZoetBorder)
+                                SettingsRow(
+                                    icon = Icons.Default.CleaningServices,
+                                    title = "تنظيف الكاش",
+                                    subtitle = "تحرير الذاكرة المؤقتة للصور والبيانات",
+                                    onClick = {
+                                        runCatching { RustApi.clearMemoryCache() }
+                                        context.imageLoader.memoryCache?.clear()
+                                        statusMessage = "تم تنظيف الذاكرة المؤقتة"
+                                    }
+                                )
+                                if (hasHistory) {
+                                    HorizontalDivider(color = ZoetBorder)
+                                    SettingsRow(
+                                        icon = Icons.Default.DeleteOutline,
+                                        title = if (confirmClearHistory) "اضغط مجدداً لتأكيد المسح" else "مسح سجل المشاهدة",
+                                        subtitle = if (confirmClearHistory) "سيتم حذف جميع عناصر السجل نهائياً" else "حذف جميع العناصر من متابعة المشاهدة والسجل",
+                                        titleColor = if (confirmClearHistory) ZoetError else Color.White,
+                                        trailing = if (confirmClearHistory) {
+                                            {
+                                                TextButton(
+                                                    onClick = { confirmClearHistory = false },
+                                                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
+                                                ) {
+                                                    Text("إلغاء", color = ZoetTextSecondary)
+                                                }
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            if (!confirmClearHistory) {
+                                                confirmClearHistory = true
+                                            } else {
+                                                confirmClearHistory = false
+                                                onClearHistory()
+                                                statusMessage = "تم مسح سجل المشاهدة"
+                                            }
+                                        }
+                                    )
+                                }
+                                val crash = lastCrash
+                                if (crash != null) {
+                                    var showDiagnostics by remember { mutableStateOf(false) }
+                                    HorizontalDivider(color = ZoetBorder)
+                                    SettingsRow(
+                                        icon = Icons.Default.BugReport,
+                                        title = "تشخيص المشاكل",
+                                        subtitle = if (showDiagnostics) crash.lines().firstOrNull().orEmpty().take(72) else "يتوفر تقرير تقني للمساعدة في الإصلاح",
+                                        trailing = {
+                                            TextButton(
+                                                onClick = {
+                                                    clipboard.setText(AnnotatedString(crash))
+                                                    statusMessage = "تم نسخ تقرير الخطأ"
+                                                },
+                                                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
+                                            ) {
+                                                Text("نسخ", color = Color(0xFF5FA69B))
+                                            }
+                                        },
+                                        onClick = { showDiagnostics = !showDiagnostics }
+                                    )
+                                    if (showDiagnostics) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            TextButton(
+                                                onClick = {
+                                                    CrashLog.clear(context)
+                                                    lastCrash = null
+                                                    statusMessage = "تم مسح التقرير"
+                                                },
+                                                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
+                                            ) {
+                                                Text("مسح التقرير", color = ZoetError)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Right column: Updates & Playback preferences
+                    Column(
+                        modifier = Modifier.weight(1.15f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Update card
+                        Surface(
                     color = ZoetSurfaceRaised,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, ZoetHairline),
@@ -558,117 +684,9 @@ fun SettingsSheet(
                             }
                         }
                     }
-                }
-
-                // Storage & backup rows
-                Surface(
-                    color = ZoetSurfaceRaised,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, ZoetHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column {
-                        SettingsRow(
-                            icon = Icons.Default.Upload,
-                            title = "تصدير نسخة احتياطية",
-                            subtitle = "حفظ المفضلة والسجل في ملف JSON",
-                            onClick = {
-                                runCatching { exportLauncher.launch("zoet-backup.json") }
-                                    .onFailure { statusMessage = "مدير الملفات غير متوفر على هذا التلفاز" }
-                            }
-                        )
-                        HorizontalDivider(color = ZoetBorder)
-                        SettingsRow(
-                            icon = Icons.Default.Download,
-                            title = "استعادة نسخة احتياطية",
-                            subtitle = "استيراد المفضلة والسجل من ملف",
-                            onClick = {
-                                runCatching { importLauncher.launch(arrayOf("application/json", "*/*")) }
-                                    .onFailure { statusMessage = "مدير الملفات غير متوفر على هذا التلفاز" }
-                            }
-                        )
-                        HorizontalDivider(color = ZoetBorder)
-                        SettingsRow(
-                            icon = Icons.Default.CleaningServices,
-                            title = "تنظيف الكاش",
-                            subtitle = "تحرير الذاكرة المؤقتة للصور والبيانات",
-                            onClick = {
-                                runCatching { RustApi.clearMemoryCache() }
-                                context.imageLoader.memoryCache?.clear()
-                                statusMessage = "تم تنظيف الذاكرة المؤقتة"
-                            }
-                        )
-                        if (hasHistory) {
-                            HorizontalDivider(color = ZoetBorder)
-                            SettingsRow(
-                                icon = Icons.Default.DeleteOutline,
-                                title = if (confirmClearHistory) "اضغط مجدداً لتأكيد المسح" else "مسح سجل المشاهدة",
-                                subtitle = if (confirmClearHistory) "سيتم حذف جميع عناصر السجل نهائياً" else "حذف جميع العناصر من متابعة المشاهدة والسجل",
-                                titleColor = if (confirmClearHistory) ZoetError else Color.White,
-                                trailing = if (confirmClearHistory) {
-                                    {
-                                        TextButton(
-                                            onClick = { confirmClearHistory = false },
-                                            modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
-                                        ) {
-                                            Text("إلغاء", color = ZoetTextSecondary)
-                                        }
-                                    }
-                                } else null,
-                                onClick = {
-                                    if (!confirmClearHistory) {
-                                        confirmClearHistory = true
-                                    } else {
-                                        confirmClearHistory = false
-                                        onClearHistory()
-                                        statusMessage = "تم مسح سجل المشاهدة"
-                                    }
-                                }
-                            )
-                        }
-                        val crash = lastCrash
-                        if (crash != null) {
-                            var showDiagnostics by remember { mutableStateOf(false) }
-                            HorizontalDivider(color = ZoetBorder)
-                            SettingsRow(
-                                icon = Icons.Default.BugReport,
-                                title = "تشخيص المشاكل",
-                                subtitle = if (showDiagnostics) crash.lines().firstOrNull().orEmpty().take(72) else "يتوفر تقرير تقني للمساعدة في الإصلاح",
-                                trailing = {
-                                    TextButton(
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(crash))
-                                            statusMessage = "تم نسخ تقرير الخطأ"
-                                        },
-                                        modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
-                                    ) {
-                                        Text("نسخ", color = Color(0xFF5FA69B))
-                                    }
-                                },
-                                onClick = { showDiagnostics = !showDiagnostics }
-                            )
-                            if (showDiagnostics) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            CrashLog.clear(context)
-                                            lastCrash = null
-                                            statusMessage = "تم مسح التقرير"
-                                        },
-                                        modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
-                                    ) {
-                                        Text("مسح التقرير", color = ZoetError)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                } // end Playback Surface
+                } // end right column
+                } // end 2-column Row
 
                 AnimatedVisibility(
                     visible = statusMessage != null,
