@@ -763,7 +763,7 @@ private fun TvMinimalPatternCategoryCard(
         Icon(
             imageVector = tvCategoryIconForName(category.name),
             contentDescription = null,
-            tint = Color(0xFFA8BFB8).copy(alpha = 0.25f),
+            tint = Color(0xFFC4C4C0).copy(alpha = 0.25f),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 18.dp)

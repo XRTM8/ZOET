@@ -430,7 +430,7 @@ fun DetailScreen(
                                                     .tvFocusableItem(
                                                         shape = RoundedCornerShape(24.dp),
                                                         focusedScale = 1.04f,
-                                                        unfocusedBorderColor = Color(0xFF5FA69B).copy(alpha = 0.55f),
+                                                        unfocusedBorderColor = Color(0xFFF2F2F0).copy(alpha = 0.36f),
                                                         onClick = { onSelectSimilar(cp) }
                                                     )
                                             ) {
@@ -441,7 +441,7 @@ fun DetailScreen(
                                                     Text(
                                                         text = if (cpIsDubbed) "النسخة المدبلجة" else "النسخة المترجمة",
                                                         style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Rtl),
-                                                        color = Color(0xFFA8BFB8),
+                                                        color = Color(0xFFC4C4C0),
                                                         maxLines = 1
                                                     )
                                                 }

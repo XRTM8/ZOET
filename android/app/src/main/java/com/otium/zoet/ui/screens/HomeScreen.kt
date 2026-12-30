@@ -201,7 +201,7 @@ fun HomeScreen(
                                         Text(
                                             text = if (active) "$label  ✓" else label,
                                             style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Rtl),
-                                            color = if (active) Color(0xFF5FA69B) else Color(0xFFF2F2F0),
+                                            color = if (active) Color(0xFFF2F2F0) else Color(0xFFC4C4C0),
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.End,
                                             modifier = Modifier.fillMaxWidth()

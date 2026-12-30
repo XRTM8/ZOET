@@ -315,7 +315,7 @@ fun SettingsSheet(
                                                 },
                                                 modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(14.dp))
                                             ) {
-                                                Text("نسخ", color = Color(0xFF5FA69B))
+                                                Text("نسخ", color = Color(0xFFF2F2F0))
                                             }
                                         },
                                         onClick = { showDiagnostics = !showDiagnostics }
