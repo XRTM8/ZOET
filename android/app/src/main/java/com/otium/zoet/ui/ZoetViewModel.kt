@@ -65,6 +65,7 @@ data class DetailUiState(
     val item: CatalogueItem? = null,
     val detail: DetailData? = null,
     val similar: List<CatalogueItem> = emptyList(),
+    val counterpart: CatalogueItem? = null,
     val isLoading: Boolean = false,
     val error: String? = null
 )
@@ -655,6 +656,12 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                         }
+                    if (item.kind != "movies" && item.kind != "movie") {
+                        val cp = runCatching { repo.findEditionCounterpart(item) }.getOrNull()
+                        if (token == detailToken && cp != null && _detailState.value.item?.url == item.url) {
+                            _detailState.value = _detailState.value.copy(counterpart = cp)
+                        }
+                    }
                 }
                 .onFailure { err ->
                     if (token != detailToken) return@onFailure

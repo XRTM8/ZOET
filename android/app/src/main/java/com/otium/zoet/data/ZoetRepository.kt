@@ -76,6 +76,56 @@ class ZoetRepository {
         parseDetail(raw)
     }
 
+    /**
+     * Strictly resolves an opposite-edition counterpart (dubbed <-> subbed/original) for series ONLY.
+     * Returns null unless a verified match is found by exact imdbId OR exact cleaned title + year delta <= 1.
+     */
+    suspend fun findEditionCounterpart(item: CatalogueItem): CatalogueItem? {
+        if (item.kind == "movies" || item.kind == "movie") return null
+        val cleanQuery = cleanEditionTitle(item.title)
+        if (cleanQuery.length < 2) return null
+        val isItemDubbed = isDubbedItem(item)
+        val candidates = safeNetworkCall {
+            val encoded = encodeParam(cleanQuery)
+            val raw = RustApi.request("/api/search/title?q=$encoded")
+            parseCataloguePage(raw, "series", 1).items
+        }.getOrNull().orEmpty()
+        val itemYear = item.year.toIntOrNull()
+        val itemImdb = item.imdbId.trim().lowercase()
+
+        return candidates.firstOrNull { cand ->
+            if (cand.url == item.url || cand.kind == "movies" || cand.kind == "movie") return@firstOrNull false
+            if (isDubbedItem(cand) == isItemDubbed) return@firstOrNull false
+            val candImdb = cand.imdbId.trim().lowercase()
+            if (itemImdb.isNotEmpty() && candImdb.isNotEmpty()) {
+                return@firstOrNull itemImdb == candImdb
+            }
+            if (cleanEditionTitle(cand.title) != cleanQuery) return@firstOrNull false
+            val candYear = cand.year.toIntOrNull()
+            if (itemYear != null && candYear != null && kotlin.math.abs(itemYear - candYear) > 1) {
+                return@firstOrNull false
+            }
+            true
+        }
+    }
+
+    private fun isDubbedItem(item: CatalogueItem): Boolean {
+        val ed = item.edition.trim().lowercase()
+        val lang = item.audioLang.trim().lowercase()
+        val t = item.title.lowercase()
+        return ed == "dubbed" || ed == "dub" ||
+            lang == "ar" || lang == "arabic" ||
+            t.contains("مدبلج") || t.contains("دبلجة") || t.contains("dubbed")
+    }
+
+    private fun cleanEditionTitle(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("(مدبلج|مترجم|دبلجة|dubbed|subbed|subtitled|original|مسلسل|الموسم\\s*\\S+|الحلقة\\s*\\S+)"), " ")
+            .replace(Regex("[\\-–—·:()\\[\\]|/]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
     suspend fun fetchCategories(): Result<List<CategoryItem>> = safeNetworkCall {
         val raw = RustApi.request("/api/categories")
         val root = json.parseToJsonElement(raw).asObjectOrNull() ?: return@safeNetworkCall emptyList()
@@ -154,7 +204,9 @@ class ZoetRepository {
                     ?.filter { it.isNotEmpty() }
                     ?.distinct()
                     .orEmpty(),
-                edition = obj.str("edition").orEmpty()
+                edition = obj.str("edition").orEmpty(),
+                imdbId = obj.str("imdbId").orEmpty(),
+                audioLang = obj.str("audioLang").orEmpty()
             )
         }.distinctBy { it.url }
 

@@ -15,7 +15,9 @@ data class CatalogueItem(
     val year: String = "",
     val rating: String = "",
     val genres: List<String> = emptyList(),
-    val edition: String = ""
+    val edition: String = "",
+    val imdbId: String = "",
+    val audioLang: String = ""
 )
 
 @Immutable

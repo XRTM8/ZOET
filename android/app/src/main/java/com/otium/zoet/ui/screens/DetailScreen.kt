@@ -418,6 +418,35 @@ fun DetailScreen(
                                                 )
                                             }
                                         }
+                                        state.counterpart?.let { cp ->
+                                            val cpIsDubbed = cp.edition.equals("dubbed", ignoreCase = true) ||
+                                                cp.audioLang.equals("ar", ignoreCase = true) ||
+                                                cp.title.contains("مدبلج") || cp.title.contains("دبلجة")
+                                            Surface(
+                                                color = Color(0xFF141414),
+                                                shape = RoundedCornerShape(24.dp),
+                                                modifier = Modifier
+                                                    .height(46.dp)
+                                                    .tvFocusableItem(
+                                                        shape = RoundedCornerShape(24.dp),
+                                                        focusedScale = 1.04f,
+                                                        unfocusedBorderColor = Color(0xFF5FA69B).copy(alpha = 0.55f),
+                                                        onClick = { onSelectSimilar(cp) }
+                                                    )
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 18.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (cpIsDubbed) "النسخة المدبلجة" else "النسخة المترجمة",
+                                                        style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Rtl),
+                                                        color = Color(0xFFA8BFB8),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
 
                                     val desc = detail?.description?.trim().orEmpty()
