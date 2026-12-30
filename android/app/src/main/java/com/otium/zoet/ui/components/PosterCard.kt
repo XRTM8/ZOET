@@ -258,16 +258,20 @@ fun PosterCard(
                 .then(if (isFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
         )
         if (bottomMeta.isNotBlank()) {
+            val isArabicTitle = ZoetBidi.containsArabic(item.title)
             Text(
                 text = bottomMeta,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFeatureSettings = "tnum",
-                    textDirection = if (ZoetBidi.containsArabic(bottomMeta)) TextDirection.Rtl else TextDirection.Ltr
+                    textDirection = if (isArabicTitle) TextDirection.Rtl else TextDirection.Ltr
                 ),
+                textAlign = if (isArabicTitle) androidx.compose.ui.text.style.TextAlign.Right else androidx.compose.ui.text.style.TextAlign.Left,
                 color = yearColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, start = 2.dp, end = 2.dp)
             )
         }
     }

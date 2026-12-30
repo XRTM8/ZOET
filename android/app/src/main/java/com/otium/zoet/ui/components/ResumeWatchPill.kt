@@ -182,7 +182,7 @@ fun ResumeWatchPill(
                         modifier = Modifier
                             .fillMaxWidth(animatedProgress)
                             .height(2.5.dp)
-                            .background(Color(0xFFE0B45B))
+                            .background(Color(0xFF5FA69B))
                     )
                 }
             }

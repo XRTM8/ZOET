@@ -1343,7 +1343,7 @@ private fun SheetOptionRow(
                     Icon(
                         Icons.Default.Check,
                         contentDescription = null,
-                        tint = Color(0xFFE0B45B),
+                        tint = Color(0xFF5FA69B),
                         modifier = Modifier.size(18.dp)
                     )
                 }
