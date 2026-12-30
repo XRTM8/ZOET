@@ -1,6 +1,5 @@
 package com.otium.zoet.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -25,10 +24,9 @@ import com.otium.zoet.ui.theme.ZoetMotion
 import com.otium.zoet.ui.theme.ZoetTextPrimary
 
 /**
- * Single-focus-node TV interactive modifier.
- * IMPORTANT: `combinedClickable` already creates a focus target internally, so do NOT add `.focusable()`
- * alongside it (which would create a duplicate focus node requiring two D-pad presses!).
- * `onFocusChanged` sits before `combinedClickable` so it observes the single focus node immediately.
+ * Single-focus-node TV interactive modifier tuned for low-power TV GPUs (e.g. Mali-G31 MP2).
+ * Reads scale exclusively inside `graphicsLayer {}` so D-pad focus changes animate purely on
+ * the GPU render node with zero per-frame recomposition.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.tvFocusableItem(
@@ -44,32 +42,24 @@ fun Modifier.tvFocusableItem(
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "tvFocusScale"
     )
     val primaryColor = focusedBorderColor ?: ZoetTextPrimary
-    val targetBorderColor = if (isFocused) primaryColor else unfocusedBorderColor
-    val animatedBorderColor by animateColorAsState(
-        targetValue = targetBorderColor,
-        animationSpec = ZoetMotion.colorTween(100),
-        label = "tvFocusBorder"
-    )
+    val borderColor = if (isFocused) primaryColor else unfocusedBorderColor
     val borderWidth = if (isFocused) focusedBorderWidth else unfocusedBorderWidth
-    val hasVisibleBorder = isFocused || unfocusedBorderColor != Color.Transparent || animatedBorderColor.alpha > 0.01f
 
     this
-        .then(if (elevateOnFocus && isFocused) Modifier.zIndex(2f) else Modifier)
+        .zIndex(if (elevateOnFocus && isFocused) 2f else 0f)
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
         }
         .clip(shape)
-        .then(
-            if (hasVisibleBorder) Modifier.border(BorderStroke(borderWidth, animatedBorderColor), shape)
-            else Modifier
-        )
+        .border(BorderStroke(borderWidth, borderColor), shape)
         .onFocusChanged { state ->
             val focused = state.isFocused
             if (isFocused != focused) {
@@ -84,8 +74,8 @@ fun Modifier.tvFocusableItem(
 }
 
 /**
- * Adds a crisp animated TV focus ring + damped GPU scale around standard interactive Material3 controls
- * (such as Button, OutlinedButton, TextButton, IconButton, OutlinedTextField) without adding a second focus node.
+ * Adds a crisp animated TV focus ring + GPU-only damped scale around standard interactive Material3 controls
+ * without adding a second focus node or recomposing per animation frame.
  */
 fun Modifier.tvFocusRing(
     shape: Shape = RoundedCornerShape(20.dp),
@@ -99,26 +89,21 @@ fun Modifier.tvFocusRing(
     onFocusedChanged: ((Boolean) -> Unit)? = null
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "tvFocusRingScale"
     )
     val primaryColor = focusedBorderColor ?: ZoetTextPrimary
-    val targetBorderColor = if (isFocused) primaryColor else unfocusedBorderColor
-    val animatedBorderColor by animateColorAsState(
-        targetValue = targetBorderColor,
-        animationSpec = ZoetMotion.colorTween(100),
-        label = "tvFocusRingBorder"
-    )
+    val borderColor = if (isFocused) primaryColor else unfocusedBorderColor
     val borderWidth = if (isFocused) focusedBorderWidth else unfocusedBorderWidth
-    val hasVisibleBorder = isFocused || unfocusedBorderColor != Color.Transparent || animatedBorderColor.alpha > 0.01f
 
     this
-        .then(if (elevateOnFocus && isFocused) Modifier.zIndex(2f) else Modifier)
+        .zIndex(if (elevateOnFocus && isFocused) 2f else 0f)
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
         }
         .then(
             if (isFocused && darkGapRing) {
@@ -127,10 +112,7 @@ fun Modifier.tvFocusRing(
                 Modifier
             }
         )
-        .then(
-            if (hasVisibleBorder) Modifier.border(BorderStroke(borderWidth, animatedBorderColor), shape)
-            else Modifier
-        )
+        .border(BorderStroke(borderWidth, borderColor), shape)
         .onFocusChanged { state ->
             val focused = state.isFocused
             if (isFocused != focused) {

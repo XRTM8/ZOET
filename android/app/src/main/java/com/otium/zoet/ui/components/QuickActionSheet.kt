@@ -45,6 +45,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.ui.theme.ZoetBorderStrong
 import com.otium.zoet.ui.theme.ZoetHairline
@@ -95,7 +96,10 @@ fun QuickActionSheet(
                         val posterReq = remember(item.poster) {
                             ImageRequest.Builder(context)
                                 .data(item.poster)
-                                .size(120, 180)
+                                .memoryCacheKey("poster:${item.poster}:${POSTER_TV_DECODE_WIDTH}x$POSTER_TV_DECODE_HEIGHT")
+                                .diskCacheKey(item.poster)
+                                .size(POSTER_TV_DECODE_WIDTH, POSTER_TV_DECODE_HEIGHT)
+                                .precision(Precision.INEXACT)
                                 .crossfade(false)
                                 .build()
                         }

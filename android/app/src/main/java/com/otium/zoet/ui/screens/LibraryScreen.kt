@@ -22,16 +22,19 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +59,8 @@ import com.otium.zoet.ui.components.PosterCard
 import com.otium.zoet.ui.components.QuickActionSheet
 import com.otium.zoet.ui.components.TvSlidingSegmentedCapsule
 import com.otium.zoet.ui.components.tvFocusRing
+import com.otium.zoet.ui.components.tvFocusableItem
+import com.otium.zoet.ui.theme.ZoetError
 import com.otium.zoet.ui.theme.ZoetTextSecondary
 import com.otium.zoet.ui.util.ZoetBidi
 import kotlinx.coroutines.delay
@@ -70,11 +75,14 @@ fun LibraryScreen(
     onFocusRequestConsumed: () -> Unit = {},
     onToggleFavourite: (CatalogueItem) -> Unit = {},
     onRemoveHistory: (String) -> Unit = {},
+    onClearAllHistory: () -> Unit = {},
+    onResumeHistory: ((HistoryEntry) -> Unit)? = null,
     onExploreHome: () -> Unit = {},
     onItemClick: (CatalogueItem) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var quickActionItem by remember { mutableStateOf<Pair<CatalogueItem, Boolean>?>(null) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
     val tabFocusRequesters = remember { LIBRARY_TABS.map { FocusRequester() } }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -171,6 +179,54 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    item(key = "history_actions", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "اضغط على أي عمل للمتابعة مباشرة",
+                                style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                color = ZoetTextSecondary
+                            )
+                            Surface(
+                                color = if (confirmClearHistory) ZoetError.copy(alpha = 0.22f) else Color(0xFF1A1010),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.tvFocusableItem(
+                                    shape = RoundedCornerShape(18.dp),
+                                    focusedScale = 1.04f,
+                                    unfocusedBorderColor = if (confirmClearHistory) ZoetError else Color(0xFF3A1E1E),
+                                    onClick = {
+                                        if (!confirmClearHistory) {
+                                            confirmClearHistory = true
+                                        } else {
+                                            confirmClearHistory = false
+                                            onClearAllHistory()
+                                        }
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.DeleteOutline,
+                                        contentDescription = "مسح السجل",
+                                        tint = Color(0xFFF08A84),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (confirmClearHistory) "اضغط مجدداً للتأكيد" else "مسح السجل",
+                                        style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Rtl),
+                                        color = Color(0xFFF08A84)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     items(history, key = { "hist:${it.url}" }, contentType = { "poster" }) { entry ->
                         val item = remember(entry) {
                             CatalogueItem(
@@ -200,7 +256,13 @@ fun LibraryScreen(
                             progress = progress,
                             badgeOverride = badge,
                             subtitleOverride = subtitle.ifEmpty { null },
-                            onClick = { onItemClick(item) },
+                            onClick = {
+                                if (onResumeHistory != null && entry.episodeUrl.isNotEmpty()) {
+                                    onResumeHistory(entry)
+                                } else {
+                                    onItemClick(item)
+                                }
+                            },
                             // Fixed inverted tab bug: History is tab 0, Favourites is tab 1.
                             onLongClick = { quickActionItem = item to true }
                         )

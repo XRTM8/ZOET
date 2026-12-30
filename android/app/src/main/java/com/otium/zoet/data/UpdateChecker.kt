@@ -155,16 +155,26 @@ object UpdateChecker {
         if (!isTrustedDownloadUrl(url)) return@withContext "تم رفض رابط التحميل (غير موثوق)"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-            withContext(Dispatchers.Main) {
-                runCatching {
-                    val permIntent = Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(permIntent)
-                }
+            val openedSettings = withContext(Dispatchers.Main) {
+                val unknownSources = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val appDetails = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val securitySettings = Intent(Settings.ACTION_SECURITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(unknownSources) }.isSuccess ||
+                    runCatching { context.startActivity(appDetails) }.isSuccess ||
+                    runCatching { context.startActivity(securitySettings) }.isSuccess
             }
-            return@withContext "فعّل صلاحية تثبيت التطبيقات من مصادر غير معروفة ثم أعد المحاولة"
+            return@withContext if (openedSettings) {
+                "فعّل صلاحية تثبيت التطبيقات من مصادر غير معروفة لـ ZOET ثم أعد المحاولة"
+            } else {
+                "تعذر فتح إعدادات الصلاحيات تلقائياً. افتح: إعدادات التلفاز ← التطبيقات ← وصول خاص ← تثبيت تطبيقات غير معروفة ← ZOET"
+            }
         }
 
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }

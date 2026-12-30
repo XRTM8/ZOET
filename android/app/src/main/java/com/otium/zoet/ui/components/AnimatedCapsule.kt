@@ -81,11 +81,11 @@ import com.otium.zoet.ui.util.ZoetBidi
 import kotlinx.coroutines.launch
 
 enum class CapsuleStyle {
-    /** Obsidian frosted raised pill (`#222222` + subtle top hairline) — calm, zero harsh glare. */
+    /** Obsidian frosted raised pill (`#222222` + subtle top hairline) — calm, secondary switchers. */
     OBSIDIAN_FROSTED,
     /** Restrained raised dark capsule (`#1B1B1B`) for secondary chrome switches. */
     RAISED_DARK,
-    /** Legacy alias kept for compatibility — maps cleanly to OBSIDIAN_FROSTED. */
+    /** Crisp Bone sliding pill (`#F2F2F0` fill, `#050505` label/icon) — primary TV switchers. */
     SOLID_LIGHT
 }
 
@@ -161,23 +161,16 @@ fun <T> TvFloatingHairlineTabs(
             val isSelected = idx == clampedIndex
             var isFocused by remember { mutableStateOf(false) }
             val bringIntoView = remember { BringIntoViewRequester() }
-            val scale by animateFloatAsState(
+            val scaleState = animateFloatAsState(
                 targetValue = if (isFocused) 1.03f else 1f,
                 animationSpec = ZoetMotion.focusSpringFloat(),
                 label = "hairlineTabScale"
             )
-            val textColor by animateColorAsState(
-                targetValue = when {
-                    isSelected || isFocused -> ZoetTextPrimary
-                    else -> ZoetTextSecondary
-                },
-                animationSpec = ZoetMotion.colorTween(120),
-                label = "hairlineTabColor"
-            )
+            val textColor = if (isSelected || isFocused) ZoetTextPrimary else ZoetTextSecondary
             val itemText = label(option)
             val itemCount = count?.invoke(option)
             val requester = focusRequesters?.getOrNull(idx)
-            val pillShape = RoundedCornerShape(12.dp)
+            val pillShape = remember { RoundedCornerShape(12.dp) }
 
             Box(
                 contentAlignment = Alignment.Center,
@@ -192,8 +185,9 @@ fun <T> TvFloatingHairlineTabs(
                         }
                     }
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
+                        val s = scaleState.value
+                        scaleX = s
+                        scaleY = s
                     }
                     .clip(pillShape)
                     .background(if (isFocused) ZoetSurfaceVariant else Color.Transparent)
@@ -300,17 +294,20 @@ fun <T> TvSlidingSegmentedCapsule(
         }
     }
 
+    val isSolidLight = style == CapsuleStyle.SOLID_LIGHT
     val activeCapsuleColor = when (style) {
-        CapsuleStyle.OBSIDIAN_FROSTED, CapsuleStyle.SOLID_LIGHT -> ZoetSurfaceSelected
+        CapsuleStyle.SOLID_LIGHT -> Color(0xFFF2F2F0)
+        CapsuleStyle.OBSIDIAN_FROSTED -> ZoetSurfaceSelected
         CapsuleStyle.RAISED_DARK -> ZoetSurfaceVariant
     }
-    val activeBorderColor = ZoetHairlineStrong
+    val activeBorderColor = if (isSolidLight) Color.Transparent else ZoetHairlineStrong
     val outerShape = RoundedCornerShape(cornerRadius + 4.dp)
     val pillShape = RoundedCornerShape(cornerRadius)
 
     Surface(
-        color = Color(0xFF0A0A0A),
+        color = Color(0xFF0E0E0E),
         shape = outerShape,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
         modifier = modifier
     ) {
         Row(
@@ -328,13 +325,15 @@ fun <T> TvSlidingSegmentedCapsule(
                             size = Size(w, size.height),
                             cornerRadius = cr
                         )
-                        drawRoundRect(
-                            color = activeBorderColor,
-                            topLeft = Offset(indicatorX.value, 0f),
-                            size = Size(w, size.height),
-                            cornerRadius = cr,
-                            style = Stroke(width = 1.dp.toPx())
-                        )
+                        if (activeBorderColor.alpha > 0.01f) {
+                            drawRoundRect(
+                                color = activeBorderColor,
+                                topLeft = Offset(indicatorX.value, 0f),
+                                size = Size(w, size.height),
+                                cornerRadius = cr,
+                                style = Stroke(width = 1.dp.toPx())
+                            )
+                        }
                     }
                 },
             verticalAlignment = Alignment.CenterVertically,
@@ -343,16 +342,16 @@ fun <T> TvSlidingSegmentedCapsule(
             options.forEachIndexed { idx, option ->
                 val isSelected = idx == clampedIndex
                 var isFocused by remember { mutableStateOf(false) }
-                val scale by animateFloatAsState(
+                val scaleState = animateFloatAsState(
                     targetValue = if (isFocused) 1.03f else 1f,
                     animationSpec = ZoetMotion.focusSpringFloat(),
                     label = "capsuleItemScale"
                 )
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected || isFocused) ZoetTextPrimary else ZoetTextSecondary,
-                    animationSpec = ZoetMotion.colorTween(120),
-                    label = "capsuleTextColor"
-                )
+                val textColor = when {
+                    isSelected && isSolidLight -> Color(0xFF050505)
+                    isSelected || isFocused -> ZoetTextPrimary
+                    else -> ZoetTextSecondary
+                }
                 val itemText = label(option)
                 val itemCount = count?.invoke(option)
                 val requester = focusRequesters?.getOrNull(idx)
@@ -370,13 +369,17 @@ fun <T> TvSlidingSegmentedCapsule(
                             }
                         }
                         .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
+                            val s = scaleState.value
+                            scaleX = s
+                            scaleY = s
                         }
                         .clip(pillShape)
                         .then(
                             if (isFocused) {
-                                Modifier.border(BorderStroke(2.dp, ZoetTextPrimary), pillShape)
+                                Modifier.border(
+                                    BorderStroke(2.dp, if (isSelected && isSolidLight) Color(0xFF050505) else ZoetTextPrimary),
+                                    pillShape
+                                )
                             } else {
                                 Modifier
                             }
@@ -388,7 +391,10 @@ fun <T> TvSlidingSegmentedCapsule(
                             }
                         )
                         .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-                        .onFocusChanged { isFocused = it.isFocused }
+                        .onFocusChanged { state ->
+                            val f = state.isFocused
+                            if (isFocused != f) isFocused = f
+                        }
                         .clickable { onSelect(idx, option) }
                         .padding(horizontal = horizontalPadding, vertical = verticalPadding)
                 ) {

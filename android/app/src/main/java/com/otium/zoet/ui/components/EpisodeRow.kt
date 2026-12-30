@@ -1,10 +1,6 @@
 package com.otium.zoet.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -42,16 +40,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.otium.zoet.data.EpisodeItem
-import com.otium.zoet.ui.theme.ZoetBorder
-import com.otium.zoet.ui.theme.ZoetHairline
-import com.otium.zoet.ui.theme.ZoetSurface
 import com.otium.zoet.ui.theme.ZoetSurfaceRaised
 import com.otium.zoet.ui.theme.ZoetSurfaceSelected
 import com.otium.zoet.ui.theme.ZoetSurfaceVariant
 import com.otium.zoet.ui.theme.ZoetTextSecondary
 import com.otium.zoet.ui.util.ZoetBidi
 import java.util.Locale
+
+private val EpisodeRowShape = RoundedCornerShape(11.dp)
+private val EpisodeThumbShape = RoundedCornerShape(7.dp)
+private val EpisodeCurrentBorder = Color.White.copy(alpha = 0.18f)
+private val EpisodeIdleBorder = Color.White.copy(alpha = 0.06f)
+private val EpisodeProgressTrack = Color.White.copy(alpha = 0.10f)
 
 @Composable
 fun EpisodeRow(
@@ -65,12 +67,6 @@ fun EpisodeRow(
     val clamped = progress.coerceIn(0f, 1f)
     val isDone = clamped >= 0.9f
     var isFocused by remember { mutableStateOf(false) }
-    val animatedProgress by animateFloatAsState(
-        targetValue = clamped,
-        animationSpec = tween(durationMillis = 280),
-        label = "epProgress"
-    )
-    val rowShape = remember { RoundedCornerShape(13.dp) }
     val labelText = remember(episode.number, episode.title) {
         ZoetBidi.formatEpisodeLabel(episode.number, episode.title)
     }
@@ -80,7 +76,7 @@ fun EpisodeRow(
     }
 
     Surface(
-        shape = rowShape,
+        shape = EpisodeRowShape,
         color = when {
             isFocused -> ZoetSurfaceSelected
             isCurrent -> ZoetSurfaceRaised
@@ -89,11 +85,11 @@ fun EpisodeRow(
         modifier = modifier
             .fillMaxWidth()
             .tvFocusableItem(
-                shape = rowShape,
+                shape = EpisodeRowShape,
                 focusedScale = 1.02f,
                 focusedBorderColor = Color(0xFFF2F2F0),
                 focusedBorderWidth = 2.dp,
-                unfocusedBorderColor = Color.White.copy(alpha = if (isCurrent) 0.18f else 0.06f),
+                unfocusedBorderColor = if (isCurrent) EpisodeCurrentBorder else EpisodeIdleBorder,
                 elevateOnFocus = true,
                 onFocusedChanged = { isFocused = it },
                 onClick = onClick
@@ -111,7 +107,10 @@ fun EpisodeRow(
                     val req = remember(episode.poster) {
                         ImageRequest.Builder(context)
                             .data(episode.poster)
+                            .memoryCacheKey("ep:${episode.poster}:220x124")
+                            .diskCacheKey(episode.poster)
                             .size(220, 124)
+                            .precision(Precision.INEXACT)
                             .crossfade(false)
                             .build()
                     }
@@ -119,7 +118,7 @@ fun EpisodeRow(
                         modifier = Modifier
                             .width(92.dp)
                             .height(52.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(EpisodeThumbShape)
                             .background(ZoetSurfaceVariant)
                     ) {
                         AsyncImage(
@@ -233,20 +232,19 @@ fun EpisodeRow(
                 }
             }
 
-            if (animatedProgress > 0.02f && !isDone) {
-                Box(
+            if (clamped > 0.02f && !isDone) {
+                Spacer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(2.5.dp)
-                        .background(Color.White.copy(alpha = 0.10f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(animatedProgress)
-                            .height(2.5.dp)
-                            .background(Color.White)
-                    )
-                }
+                        .drawBehind {
+                            drawRect(EpisodeProgressTrack)
+                            drawRect(
+                                color = Color.White,
+                                size = Size(size.width * clamped, size.height)
+                            )
+                        }
+                )
             }
         }
     }

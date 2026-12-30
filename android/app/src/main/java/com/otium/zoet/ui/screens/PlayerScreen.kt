@@ -118,6 +118,7 @@ fun PlayerScreen(
     val currentOnPreviousEpisode by rememberUpdatedState(onPreviousEpisode)
     val rootFocusRequester = remember { FocusRequester() }
     val playFocusRequester = remember { FocusRequester() }
+    val seekBarFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
 
     val initialIdx = remember(streams, preferredQuality) {
@@ -138,8 +139,29 @@ fun PlayerScreen(
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var hudTouchNonce by remember { mutableIntStateOf(0) }
-    var selectedSubtitleIndex by remember(subtitles) {
+    var userDisabledSubtitles by remember(title) { mutableStateOf(false) }
+    var preferredSubtitleLang by remember(title) { mutableStateOf<String?>(null) }
+    var preferredSubtitleLabel by remember(title) { mutableStateOf<String?>(null) }
+    var selectedSubtitleIndex by remember(title) {
         mutableIntStateOf(if (subtitles.isNotEmpty()) 0 else -1)
+    }
+    LaunchedEffect(subtitles) {
+        selectedSubtitleIndex = when {
+            subtitles.isEmpty() -> -1
+            userDisabledSubtitles -> -1
+            !preferredSubtitleLabel.isNullOrBlank() ->
+                subtitles.indexOfFirst { it.label.equals(preferredSubtitleLabel, ignoreCase = true) }
+                    .takeIf { it >= 0 }
+                    ?: preferredSubtitleLang?.let { lang ->
+                        subtitles.indexOfFirst { it.lang.equals(lang, ignoreCase = true) }.takeIf { it >= 0 }
+                    }
+                    ?: selectedSubtitleIndex.coerceIn(0, subtitles.lastIndex)
+            !preferredSubtitleLang.isNullOrBlank() ->
+                subtitles.indexOfFirst { it.lang.equals(preferredSubtitleLang, ignoreCase = true) }
+                    .takeIf { it >= 0 }
+                    ?: selectedSubtitleIndex.coerceIn(0, subtitles.lastIndex)
+            else -> if (selectedSubtitleIndex in subtitles.indices) selectedSubtitleIndex else 0
+        }
     }
     val subtitlesEnabled = selectedSubtitleIndex >= 0
     var showNextOverlay by remember { mutableStateOf(false) }
@@ -149,16 +171,20 @@ fun PlayerScreen(
     var audioBoostEnabled by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
+    var sleepTimerRemainingMinutes by remember { mutableIntStateOf(0) }
     var nextCountdownSeconds by remember(streams, title) { mutableIntStateOf(10) }
     var playbackFailed by remember(streams, title) { mutableStateOf(false) }
     var appliedInitialSeek by remember(streams, title) { mutableStateOf(false) }
     var gestureHint by remember { mutableStateOf<String?>(null) }
     var hintNonce by remember { mutableIntStateOf(0) }
 
-    // D-pad seek acceleration state
+    // D-pad seek acceleration & deferred seekbar scrubbing state
     var lastSeekWallMs by remember { mutableLongStateOf(0L) }
     var seekStreakCount by remember { mutableIntStateOf(0) }
     var accumulatedSeekMs by remember { mutableLongStateOf(0L) }
+    var scrubPreviewMs by remember { mutableLongStateOf(-1L) }
+    var scrubCommitNonce by remember { mutableIntStateOf(0) }
+    var seekBarFocused by remember { mutableStateOf(false) }
 
     var isPlayingState by remember { mutableStateOf(false) }
     var isBufferingState by remember { mutableStateOf(false) }
@@ -166,8 +192,12 @@ fun PlayerScreen(
     var bufferedPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var playerSubtreeHasFocus by remember { mutableStateOf(false) }
+    var hudHasFocus by remember { mutableStateOf(false) }
+    var wasControlsVisible by remember { mutableStateOf(false) }
+    var wasShowErrorUi by remember { mutableStateOf(false) }
 
     val anySheetOpen = optionsSheetTab != null || showEpisodesSheet
+    val isScrubbing = scrubPreviewMs >= 0L
 
     // Clean split for the cinema top bar: title vs subtle "S1 · E3" subtitle
     val headerTitle = remember(title, currentEpisodeNumber) {
@@ -218,6 +248,12 @@ fun PlayerScreen(
         when {
             optionsSheetTab != null -> optionsSheetTab = null
             showEpisodesSheet -> showEpisodesSheet = false
+            isScrubbing -> {
+                scrubPreviewMs = -1L
+                accumulatedSeekMs = 0L
+                seekStreakCount = 0
+                gestureHint = null
+            }
             controlsVisible -> controlsVisible = false
             else -> onBack()
         }
@@ -249,14 +285,20 @@ fun PlayerScreen(
         runCatching { rootFocusRequester.requestFocus() }
     }
 
-    // Focus retry button if playback fails; otherwise focus center Play/Pause when composed,
-    // falling back to rootFocusRequester whenever transport controls are hidden, loading, or buffering.
+    // Focus retry button if playback fails; focus center Play/Pause ONLY when HUD opens or
+    // transitions from loading/error — NEVER steal focus back from the seekbar or other HUD controls
+    // when buffering starts/finishes during a seek!
     val showErrorUi = !isLoading && ((error != null && streams.isEmpty()) || playbackFailed)
-    LaunchedEffect(controlsVisible, anySheetOpen, isLoading, isBufferingState, showErrorUi) {
+    LaunchedEffect(controlsVisible, anySheetOpen, isLoading, showErrorUi) {
         if (anySheetOpen) return@LaunchedEffect
-        // Immediately anchor focus on root so keys during transitions are never dropped.
-        if (!controlsVisible || isLoading || isBufferingState) {
+        val justOpenedHud = controlsVisible && !wasControlsVisible
+        val justChangedError = showErrorUi != wasShowErrorUi
+        wasControlsVisible = controlsVisible
+        wasShowErrorUi = showErrorUi
+
+        if (!controlsVisible || isLoading) {
             runCatching { rootFocusRequester.requestFocus() }
+            return@LaunchedEffect
         }
         withFrameNanos { }
         delay(40)
@@ -265,27 +307,36 @@ fun PlayerScreen(
                 val ok = runCatching { retryFocusRequester.requestFocus(); true }.getOrDefault(false)
                 if (!ok) runCatching { rootFocusRequester.requestFocus() }
             }
-            controlsVisible && !isLoading && !isBufferingState -> {
-                var ok = false
-                repeat(4) {
-                    if (!ok) {
-                        ok = runCatching { playFocusRequester.requestFocus(); true }.getOrDefault(false)
-                        if (!ok) delay(45)
+            seekBarFocused -> {
+                runCatching { seekBarFocusRequester.requestFocus() }
+            }
+            justOpenedHud || justChangedError || !hudHasFocus -> {
+                if (!hudHasFocus) {
+                    var ok = false
+                    repeat(4) {
+                        if (!ok && !seekBarFocused && !hudHasFocus) {
+                            ok = runCatching { playFocusRequester.requestFocus(); true }.getOrDefault(false)
+                            if (!ok) delay(45)
+                        }
+                    }
+                    if (!ok && !playerSubtreeHasFocus) {
+                        runCatching { rootFocusRequester.requestFocus() }
                     }
                 }
-                if (!ok) runCatching { rootFocusRequester.requestFocus() }
             }
-            else -> runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
-    // Safety net: if focus ever drops out of the player subtree (e.g. a disappearing overlay), reclaim it.
-    LaunchedEffect(playerSubtreeHasFocus, anySheetOpen, controlsVisible, isLoading, isBufferingState, showErrorUi) {
+    // Safety net: if focus ever drops out of the player subtree (e.g. a disappearing overlay), reclaim it
+    // without jumping away from the seekbar if the user was scrubbing.
+    LaunchedEffect(playerSubtreeHasFocus, anySheetOpen, controlsVisible, isLoading, showErrorUi) {
         if (!anySheetOpen && !playerSubtreeHasFocus) {
             delay(80)
             if (!anySheetOpen && !playerSubtreeHasFocus) {
                 val focused = when {
                     showErrorUi -> runCatching { retryFocusRequester.requestFocus(); true }.getOrDefault(false)
+                    controlsVisible && seekBarFocused ->
+                        runCatching { seekBarFocusRequester.requestFocus(); true }.getOrDefault(false)
                     controlsVisible && !isLoading && !isBufferingState ->
                         runCatching { playFocusRequester.requestFocus(); true }.getOrDefault(false)
                     else -> false
@@ -295,22 +346,45 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide HUD after inactivity while playing
-    LaunchedEffect(controlsVisible, isPlayingState, anySheetOpen, hudTouchNonce) {
-        if (controlsVisible && isPlayingState && !anySheetOpen) {
+    // Auto-hide HUD after inactivity while playing (never hide while actively scrubbing)
+    LaunchedEffect(controlsVisible, isPlayingState, anySheetOpen, hudTouchNonce, isScrubbing) {
+        if (controlsVisible && isPlayingState && !anySheetOpen && !isScrubbing) {
             delay(4500)
             controlsVisible = false
         }
     }
 
+    // Commit deferred seekbar scrub after user pauses pressing Left/Right for 650ms.
+    LaunchedEffect(scrubCommitNonce) {
+        if (scrubCommitNonce == 0 || scrubPreviewMs < 0L) return@LaunchedEffect
+        delay(650)
+        val target = scrubPreviewMs
+        if (target >= 0L) {
+            exoPlayer.seekTo(target)
+            currentPosMs = target
+            scrubPreviewMs = -1L
+            accumulatedSeekMs = 0L
+            seekStreakCount = 0
+        }
+    }
+
     LaunchedEffect(sleepTimerMinutes) {
         if (sleepTimerMinutes > 0) {
-            delay(sleepTimerMinutes * 60_000L)
+            sleepTimerRemainingMinutes = sleepTimerMinutes
+            var left = sleepTimerMinutes
+            while (left > 0) {
+                delay(60_000L)
+                left -= 1
+                sleepTimerRemainingMinutes = left
+            }
             sleepTimerMinutes = 0
+            sleepTimerRemainingMinutes = 0
             exoPlayer.pause()
             currentOnSavePosition(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             gestureHint = "تم إيقاف التشغيل بمؤقت النوم"
             hintNonce += 1
+        } else {
+            sleepTimerRemainingMinutes = 0
         }
     }
 
@@ -351,14 +425,16 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(exoPlayer, hasNextEpisode, nextOverlayDismissed, isPlayingState, controlsVisible) {
+    LaunchedEffect(exoPlayer, hasNextEpisode, nextOverlayDismissed, isPlayingState, controlsVisible, isScrubbing) {
         while (true) {
             if (exoPlayer.playbackState != Player.STATE_IDLE && (isPlayingState || controlsVisible)) {
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
                 durationMs = dur
-                currentPosMs = pos
+                if (!isScrubbing) {
+                    currentPosMs = pos
+                }
                 bufferedPosMs = buf
                 isPlayingState = exoPlayer.isPlaying
                 showNextOverlay = hasNextEpisode && !nextOverlayDismissed &&
@@ -478,12 +554,67 @@ fun PlayerScreen(
         hintNonce += 1
     }
 
+    fun formatSeekDelta(ms: Long): String {
+        val sign = if (ms >= 0L) "+" else "-"
+        val totalSec = kotlin.math.abs(ms) / 1000L
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return if (mins > 0L) {
+            if (secs > 0L) "$sign${mins}د ${secs}ث" else "$sign${mins}د"
+        } else {
+            "$sign${secs}ث"
+        }
+    }
+
+    fun scrubStep(deltaDir: Int) {
+        val now = System.currentTimeMillis()
+        val sameDirection = (accumulatedSeekMs >= 0L && deltaDir >= 0) || (accumulatedSeekMs <= 0L && deltaDir <= 0)
+        if (sameDirection && (now - lastSeekWallMs) < 700L) {
+            seekStreakCount += 1
+        } else {
+            seekStreakCount = 0
+            accumulatedSeekMs = 0L
+        }
+        lastSeekWallMs = now
+
+        val baseDur = durationMs.takeIf { it > 0L } ?: exoPlayer.duration.coerceAtLeast(0L)
+        val stepMs = when {
+            seekStreakCount >= 14 -> if (baseDur > 3_600_000L) 180_000L else 120_000L
+            seekStreakCount >= 8 -> 60_000L
+            seekStreakCount >= 4 -> 30_000L
+            else -> 10_000L
+        } * deltaDir
+
+        val anchor = if (scrubPreviewMs >= 0L) scrubPreviewMs else exoPlayer.currentPosition.coerceAtLeast(0L)
+        val maxDuration = if (baseDur > 0L) baseDur else Long.MAX_VALUE
+        val target = (anchor + stepMs).coerceIn(0L, maxDuration)
+        scrubPreviewMs = target
+        accumulatedSeekMs += stepMs
+        scrubCommitNonce += 1
+        hudTouchNonce += 1
+        showHint("${ZoetBidi.formatTimeMs(target)}  (${formatSeekDelta(accumulatedSeekMs)})")
+    }
+
+    fun commitScrubImmediately() {
+        val target = scrubPreviewMs
+        if (target >= 0L) {
+            exoPlayer.seekTo(target)
+            currentPosMs = target
+            scrubPreviewMs = -1L
+            accumulatedSeekMs = 0L
+            seekStreakCount = 0
+            hudTouchNonce += 1
+            showHint(ZoetBidi.formatTimeMs(target))
+        }
+    }
+
     fun seekBy(deltaMs: Long, accelerate: Boolean = true) {
         val now = System.currentTimeMillis()
         val sameDirection = (accumulatedSeekMs >= 0L && deltaMs >= 0L) || (accumulatedSeekMs <= 0L && deltaMs <= 0L)
         val step = if (accelerate && sameDirection && (now - lastSeekWallMs) < 750L) {
             seekStreakCount += 1
             val mult = when {
+                seekStreakCount >= 10 -> 6L
                 seekStreakCount >= 6 -> 3L
                 seekStreakCount >= 3 -> 2L
                 else -> 1L
@@ -501,9 +632,7 @@ fun PlayerScreen(
         val target = (exoPlayer.currentPosition + step).coerceIn(0L, maxDuration)
         exoPlayer.seekTo(target)
         currentPosMs = target
-        val sign = if (accumulatedSeekMs >= 0L) "+" else "-"
-        val totalSec = kotlin.math.abs(accumulatedSeekMs) / 1000L
-        showHint("$sign${totalSec}ث  ·  ${ZoetBidi.formatTimeMs(target)}")
+        showHint("${ZoetBidi.formatTimeMs(target)}  (${formatSeekDelta(accumulatedSeekMs)})")
     }
 
     fun togglePlayPause() {
@@ -513,6 +642,33 @@ fun PlayerScreen(
         } else {
             exoPlayer.play()
             showHint("تشغيل")
+        }
+    }
+
+    fun flushCurrentPosition() {
+        runCatching {
+            if (exoPlayer.playbackState != Player.STATE_IDLE) {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                if (pos > 0L || dur > 0L) {
+                    currentOnSavePosition(pos, dur)
+                }
+            }
+        }
+    }
+
+    fun applySubtitleSelection(idx: Int) {
+        if (idx < 0) {
+            userDisabledSubtitles = true
+            preferredSubtitleLang = null
+            preferredSubtitleLabel = null
+            selectedSubtitleIndex = -1
+        } else {
+            val track = subtitles.getOrNull(idx)
+            userDisabledSubtitles = false
+            preferredSubtitleLang = track?.lang
+            preferredSubtitleLabel = track?.label
+            selectedSubtitleIndex = idx
         }
     }
 
@@ -529,11 +685,13 @@ fun PlayerScreen(
                 val centerControlsMounted = controlsVisible && !isLoading && !isBufferingState && !showErrorUi
                 when (event.key) {
                     Key.MediaPlayPause, Key.Spacebar -> {
+                        if (isScrubbing) commitScrubImmediately()
                         togglePlayPause()
                         controlsVisible = true
                         true
                     }
                     Key.MediaPlay -> {
+                        if (isScrubbing) commitScrubImmediately()
                         if (!exoPlayer.isPlaying) {
                             exoPlayer.play()
                             showHint("تشغيل")
@@ -542,6 +700,7 @@ fun PlayerScreen(
                         true
                     }
                     Key.MediaPause -> {
+                        if (isScrubbing) commitScrubImmediately()
                         if (exoPlayer.isPlaying) {
                             exoPlayer.pause()
                             showHint("إيقاف مؤقت")
@@ -550,21 +709,23 @@ fun PlayerScreen(
                         true
                     }
                     Key.MediaFastForward -> {
-                        seekBy(30_000L, accelerate = true)
+                        if (seekBarFocused) scrubStep(1) else seekBy(30_000L, accelerate = true)
                         true
                     }
                     Key.MediaRewind -> {
-                        seekBy(-30_000L, accelerate = true)
+                        if (seekBarFocused) scrubStep(-1) else seekBy(-30_000L, accelerate = true)
                         true
                     }
                     Key.MediaNext, Key.ChannelUp -> {
                         if (hasNextEpisode) {
+                            flushCurrentPosition()
                             currentOnNextEpisode()
                             true
                         } else false
                     }
                     Key.MediaPrevious, Key.ChannelDown -> {
                         if (hasPreviousEpisode) {
+                            flushCurrentPosition()
                             currentOnPreviousEpisode()
                             true
                         } else false
@@ -581,7 +742,7 @@ fun PlayerScreen(
                             true
                         } else if (subtitles.isNotEmpty()) {
                             val next = if (subtitlesEnabled) -1 else 0
-                            selectedSubtitleIndex = next
+                            applySubtitleSelection(next)
                             showHint(if (next >= 0) "الترجمة مفعلة" else "الترجمة متوقفة")
                             true
                         } else false
@@ -591,24 +752,28 @@ fun PlayerScreen(
                         true
                     }
                     Key.DirectionRight -> {
-                        if (!controlsVisible || (!centerControlsMounted && !showErrorUi)) {
+                        if (!seekBarFocused && (!controlsVisible || (!centerControlsMounted && !showErrorUi))) {
                             seekBy(10_000L, accelerate = true)
                             true
                         } else false
                     }
                     Key.DirectionLeft -> {
-                        if (!controlsVisible || (!centerControlsMounted && !showErrorUi)) {
+                        if (!seekBarFocused && (!controlsVisible || (!centerControlsMounted && !showErrorUi))) {
                             seekBy(-10_000L, accelerate = true)
                             true
                         } else false
                     }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         if (!controlsVisible) {
-                            togglePlayPause()
+                            if (!isLoading && !isBufferingState) {
+                                togglePlayPause()
+                            }
                             controlsVisible = true
                             true
-                        } else if (!centerControlsMounted && !showErrorUi) {
-                            togglePlayPause()
+                        } else if (!seekBarFocused && !centerControlsMounted && !showErrorUi) {
+                            if (!isLoading && !isBufferingState) {
+                                togglePlayPause()
+                            }
                             true
                         } else false
                     }
@@ -674,23 +839,36 @@ fun PlayerScreen(
             exit = ZoetMotion.osdTopExit,
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { state ->
+                        if (state.hasFocus) hudHasFocus = true
+                    }
+            ) {
                 PlayerTopBar(
                     title = headerTitle,
                     subtitle = headerSubtitle,
+                    sleepTimerRemainingMinutes = sleepTimerRemainingMinutes,
                     onBack = onBack
                 )
             }
         }
 
-        // Zone 2: Wide open center transport (hidden while buffering or showing hint)
+        // Zone 2 + Zone 3 focus check: keep play button hidden behind loading error only; spinner sits quietly when buffering.
         AnimatedVisibility(
-            visible = controlsVisible && !showErrorUi && !isLoading && !isBufferingState,
+            visible = controlsVisible && !showErrorUi && !isLoading,
             enter = fadeIn() + scaleIn(initialScale = 0.94f),
             exit = fadeOut() + scaleOut(targetScale = 0.94f),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { state ->
+                        if (state.hasFocus) hudHasFocus = true
+                    }
+            ) {
                 PlayerCenterTransport(
                     isPlaying = isPlayingState,
                     playFocusRequester = playFocusRequester,
@@ -717,12 +895,28 @@ fun PlayerScreen(
             exit = ZoetMotion.osdBottomExit,
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { hudHasFocus = it.hasFocus }
+            ) {
                 PlayerBottomBar(
                     isPlaying = isPlayingState,
                     positionMs = currentPosMs,
+                    scrubPreviewMs = scrubPreviewMs,
                     durationMs = durationMs,
                     bufferedPositionMs = bufferedPosMs,
+                    seekBarFocusRequester = seekBarFocusRequester,
+                    onSeekBarFocusChanged = { focused ->
+                        seekBarFocused = focused
+                        if (focused) {
+                            hudHasFocus = true
+                        } else if (scrubPreviewMs >= 0L) {
+                            commitScrubImmediately()
+                        }
+                    },
+                    onScrubStep = { dir -> scrubStep(dir) },
+                    onCommitScrub = { commitScrubImmediately() },
                     hasPreviousEpisode = hasPreviousEpisode,
                     hasNextEpisode = hasNextEpisode,
                     hasEpisodes = episodes.isNotEmpty(),
@@ -740,15 +934,21 @@ fun PlayerScreen(
                         hudTouchNonce += 1
                         seekBy(10_000L, accelerate = true)
                     },
-                    onPreviousEpisode = currentOnPreviousEpisode,
-                    onNextEpisode = currentOnNextEpisode,
+                    onPreviousEpisode = {
+                        flushCurrentPosition()
+                        currentOnPreviousEpisode()
+                    },
+                    onNextEpisode = {
+                        flushCurrentPosition()
+                        currentOnNextEpisode()
+                    },
                     onOpenEpisodesSheet = { showEpisodesSheet = true },
                     onOpenSubtitlesTab = {
                         if (subtitles.size > 1) {
                             optionsSheetTab = PlayerOptionsTab.SUBTITLES
                         } else {
                             val next = if (subtitlesEnabled) -1 else 0
-                            selectedSubtitleIndex = next
+                            applySubtitleSelection(next)
                             showHint(if (next >= 0) "الترجمة مفعلة" else "الترجمة متوقفة")
                         }
                     },
@@ -878,7 +1078,7 @@ fun PlayerScreen(
                 optionsSheetTab = null
             },
             onSelectSubtitle = { idx ->
-                selectedSubtitleIndex = idx
+                applySubtitleSelection(idx)
                 showHint(
                     if (idx < 0) "الترجمة متوقفة"
                     else subtitles[idx].label.ifBlank { subtitles[idx].lang.ifBlank { "ترجمة ${idx + 1}" } }
@@ -899,6 +1099,7 @@ fun PlayerScreen(
                 audioBoostEnabled = !audioBoostEnabled
                 showHint(if (audioBoostEnabled) "تعزيز الصوت مفعل" else "الصوت القياسي")
             },
+            sleepTimerRemainingMinutes = sleepTimerRemainingMinutes,
             onSelectSleepTimer = { mins ->
                 sleepTimerMinutes = mins
                 showHint(if (mins == 0) "إلغاء مؤقت النوم" else "مؤقت النوم: $mins دقيقة")
@@ -914,6 +1115,7 @@ fun PlayerScreen(
             episodeProgress = episodeProgress,
             onSelect = { ep ->
                 showEpisodesSheet = false
+                flushCurrentPosition()
                 onSelectEpisode(ep)
             },
             onDismiss = { showEpisodesSheet = false }

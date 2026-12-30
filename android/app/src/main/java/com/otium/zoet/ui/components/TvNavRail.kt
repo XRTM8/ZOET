@@ -116,14 +116,14 @@ fun TvNavRail(
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .width(172.dp)
+            .width(158.dp)
             .background(ZoetRailSurface)
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(horizontal = 14.dp, vertical = 24.dp),
+                .padding(horizontal = 12.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
@@ -263,40 +263,33 @@ private fun TvRailItem(
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.025f else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "railItemScale"
     )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected || isFocused) ZoetTextPrimary else ZoetTextTertiary,
-        animationSpec = ZoetMotion.colorTween(120),
-        label = "railContentColor"
-    )
-    val focusBorderColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> ZoetTextPrimary
-            drawOwnSelectionBg && selected -> ZoetHairlineStrong
-            else -> Color.Transparent
-        },
-        animationSpec = ZoetMotion.colorTween(100),
-        label = "railBorderColor"
-    )
-    val shape = RoundedCornerShape(14.dp)
+    val contentColor = if (selected || isFocused) ZoetTextPrimary else ZoetTextTertiary
+    val focusBorderColor = when {
+        isFocused -> ZoetTextPrimary
+        drawOwnSelectionBg && selected -> ZoetHairlineStrong
+        else -> Color.Transparent
+    }
+    val shape = remember { RoundedCornerShape(12.dp) }
 
-    // Single focus node: clickable() handles focus; no duplicate .focusable().
+    // Single focus node: clickable() handles focus; scale read strictly inside graphicsLayer{}.
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(shape)
             .background(
                 when {
-                    isFocused && !selected -> ZoetSurfaceVariant.copy(alpha = 0.92f)
+                    isFocused && !selected -> ZoetSurfaceVariant
                     drawOwnSelectionBg && selected -> ZoetSurfaceSelected
                     else -> Color.Transparent
                 }
@@ -309,9 +302,12 @@ private fun TvRailItem(
                 }
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { isFocused = it.isFocused }
+            .onFocusChanged { state ->
+                val f = state.isFocused
+                if (isFocused != f) isFocused = f
+            }
             .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
+            .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

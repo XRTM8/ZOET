@@ -1,8 +1,5 @@
 package com.otium.zoet.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,9 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -46,11 +44,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.otium.zoet.data.HistoryEntry
 import com.otium.zoet.data.WatchProgress
-import com.otium.zoet.ui.theme.ZoetMotion
 import com.otium.zoet.ui.theme.ZoetRatingStar
 import com.otium.zoet.ui.util.ZoetBidi
+
+private val ResumeCardShape = RoundedCornerShape(12.dp)
+private val ResumeUnfocusedBorder = Color.White.copy(alpha = 0.08f)
+private val ResumePlayUnfocusedBg = Color.Black.copy(alpha = 0.60f)
+private val ResumePlayBorder = Color.White.copy(alpha = 0.28f)
+private val ResumeProgressTrack = Color.White.copy(alpha = 0.14f)
+private val ResumeBleedGradient = Brush.horizontalGradient(
+    0.0f to Color.Black.copy(alpha = 0.22f),
+    0.34f to Color(0xFF0C0C0C).copy(alpha = 0.86f),
+    0.56f to Color(0xFF101010),
+    1.0f to Color(0xFF101010)
+)
+private const val RESUME_DECODE_W = 320
+private const val RESUME_DECODE_H = 180
 
 @Composable
 fun ResumeWatchPill(
@@ -66,22 +78,6 @@ fun ResumeWatchPill(
     val targetProgress = remember(entry.positionMs, entry.durationMs) {
         WatchProgress.ratio(entry.positionMs, entry.durationMs)
     }
-    val animatedProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 320),
-        label = "resumeProgress"
-    )
-    val playBg by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFFF2F2F0) else Color.Black.copy(alpha = 0.58f),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "resumePlayBg"
-    )
-    val playTint by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "resumePlayTint"
-    )
-    val shape = remember { RoundedCornerShape(16.dp) }
     val isArabicTitle = remember(entry.title) { ZoetBidi.containsArabic(entry.title) }
     val kicker = remember(entry.episodeNumber) {
         if (entry.episodeNumber > 0) "المتابعة · ح ${entry.episodeNumber}" else "متابعة المشاهدة"
@@ -99,16 +95,16 @@ fun ResumeWatchPill(
 
     Surface(
         color = Color(0xFF0E0E0E),
-        shape = shape,
+        shape = ResumeCardShape,
         modifier = modifier
             .fillMaxWidth()
-            .height(86.dp)
+            .height(82.dp)
             .tvFocusableItem(
-                shape = shape,
+                shape = ResumeCardShape,
                 focusedScale = 1.025f,
                 focusedBorderColor = Color(0xFFF2F2F0),
                 focusedBorderWidth = 2.dp,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
+                unfocusedBorderColor = ResumeUnfocusedBorder,
                 elevateOnFocus = true,
                 onFocusedChanged = { isFocused = it },
                 onLongClick = {
@@ -119,12 +115,15 @@ fun ResumeWatchPill(
             )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Subtle ambient cinema artwork bleeding cleanly from the start edge (inspired by ZOETX)
+            // Subtle ambient cinema artwork bleeding cleanly from the start edge (alpha passed directly to avoid saveLayer).
             if (entry.poster.isNotBlank()) {
                 val req = remember(entry.poster) {
                     ImageRequest.Builder(context)
                         .data(entry.poster)
-                        .size(320, 180)
+                        .memoryCacheKey("resume:${entry.poster}:${RESUME_DECODE_W}x$RESUME_DECODE_H")
+                        .diskCacheKey(entry.poster)
+                        .size(RESUME_DECODE_W, RESUME_DECODE_H)
+                        .precision(Precision.INEXACT)
                         .crossfade(false)
                         .build()
                 }
@@ -132,56 +131,46 @@ fun ResumeWatchPill(
                     model = req,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alpha = if (isFocused) 0.64f else 0.50f,
                     modifier = Modifier
                         .fillMaxWidth(0.56f)
                         .fillMaxHeight()
                         .align(Alignment.CenterStart)
-                        .graphicsLayer { alpha = if (isFocused) 0.62f else 0.48f }
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.24f),
-                                0.34f to Color(0xFF0C0C0C).copy(alpha = 0.86f),
-                                0.56f to Color(0xFF101010),
-                                1.0f to Color(0xFF101010)
-                            )
-                        )
+                        .background(ResumeBleedGradient)
                 )
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(playBg)
+                        .background(if (isFocused) Color(0xFFF2F2F0) else ResumePlayUnfocusedBg)
                         .then(
-                            if (!isFocused) {
-                                Modifier.border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
-                            } else {
-                                Modifier
-                            }
+                            if (!isFocused) Modifier.border(1.dp, ResumePlayBorder, CircleShape)
+                            else Modifier
                         )
                 ) {
                     Icon(
                         imageVector = Icons.Default.PlayArrow,
                         contentDescription = "متابعة",
-                        tint = playTint,
-                        modifier = Modifier.size(21.dp)
+                        tint = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -210,7 +199,7 @@ fun ResumeWatchPill(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (timeLabel.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = timeLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
@@ -226,21 +215,19 @@ fun ResumeWatchPill(
             }
 
             if (targetProgress > 0.01f) {
-                Box(
+                Spacer(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.12f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxWidth(animatedProgress)
-                            .height(3.dp)
-                            .background(ZoetRatingStar)
-                    )
-                }
+                        .drawBehind {
+                            drawRect(ResumeProgressTrack)
+                            drawRect(
+                                color = ZoetRatingStar,
+                                size = Size(size.width * targetProgress, size.height)
+                            )
+                        }
+                )
             }
         }
     }

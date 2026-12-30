@@ -17,9 +17,10 @@ class ZoetApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
+        // Bounded concurrency keeps Cortex-A55 decode & OkHttp from starving HLS video or UI frames on 2GB TVs.
         val dispatcher = Dispatcher().apply {
-            maxRequests = 6
-            maxRequestsPerHost = 4
+            maxRequests = 4
+            maxRequestsPerHost = 3
         }
         val okHttp = OkHttpClient.Builder()
             .dispatcher(dispatcher)
@@ -42,13 +43,14 @@ class ZoetApp : Application(), ImageLoaderFactory {
             .okHttpClient(okHttp)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.15)
+                    .maxSizePercent(0.14)
+                    .strongReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("poster_cache"))
-                    .maxSizeBytes(128L * 1024L * 1024L)
+                    .maxSizeBytes(96L * 1024L * 1024L)
                     .build()
             }
             .allowHardware(true)

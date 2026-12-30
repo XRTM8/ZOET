@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.size.Precision
+import com.otium.zoet.ui.components.POSTER_TV_DECODE_HEIGHT
+import com.otium.zoet.ui.components.POSTER_TV_DECODE_WIDTH
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.data.CategoryItem
 import com.otium.zoet.data.DetailData
@@ -17,6 +20,7 @@ import com.otium.zoet.data.OfflineCache
 import com.otium.zoet.data.StreamSource
 import com.otium.zoet.data.SubtitleTrack
 import com.otium.zoet.data.ZoetRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -148,6 +152,10 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
     private val cachedHome = mutableMapOf<String, HomeUiState>()
     private val homeNextPage = mutableMapOf<String, Int?>()
     private val offlineSeededKinds = mutableSetOf<String>()
+    private val detailMemCache = object : LinkedHashMap<String, DetailUiState>(MAX_DETAIL_MEM_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DetailUiState>?): Boolean =
+            size > MAX_DETAIL_MEM_ENTRIES
+    }
     private var searchNextPage: Int? = null
     private var categoryNextPage: Int? = null
 
@@ -216,7 +224,9 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
             repo.fetchHome("movies", 1).onSuccess { pageData ->
                 if (pageData.items.isNotEmpty()) {
                     offlineSeededKinds.remove("movies")
-                    offlineCache.saveHome("movies", pageData.items)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        offlineCache.saveHome("movies", pageData.items)
+                    }
                     if (_homeState.value.kind != "movies" &&
                         (!cachedHome.containsKey("movies") || "movies" in offlineSeededKinds)
                     ) {
@@ -254,7 +264,9 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
         categoriesJob = viewModelScope.launch {
             repo.fetchCategories().onSuccess { cats ->
                 if (cats.isNotEmpty()) {
-                    offlineCache.saveCategories(cats)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        offlineCache.saveCategories(cats)
+                    }
                     _homeState.value = _homeState.value.copy(categories = cats)
                     cachedHome.keys.toList().forEach { k ->
                         cachedHome[k]?.let { cachedHome[k] = it.copy(categories = cats) }
@@ -374,7 +386,10 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                         cachedHome[kind] = nextState
                         homeNextPage[kind] = if (hasMore) pageData.nextPage else null
                         if (reset || targetPage == 1) {
-                            offlineCache.saveHome(kind, merged)
+                            val snapshot = merged
+                            viewModelScope.launch(Dispatchers.IO) {
+                                offlineCache.saveHome(kind, snapshot)
+                            }
                         }
                     }
                     _homeState.value = nextState
@@ -629,37 +644,52 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadDetail(item: CatalogueItem) {
+    fun loadDetail(item: CatalogueItem, preferCache: Boolean = false) {
         val token = ++detailToken
         detailJob?.cancel()
+        if (preferCache) {
+            val cachedState = synchronized(detailMemCache) { detailMemCache[item.url] }
+            if (cachedState?.detail != null) {
+                _detailState.value = cachedState.copy(item = item, isLoading = false, error = null)
+                return
+            }
+        }
         _detailState.value = DetailUiState(item = item, isLoading = true)
         detailJob = viewModelScope.launch {
             repo.fetchDetail(item.url, item.kind)
                 .onSuccess { detail ->
                     if (token != detailToken) return@onSuccess
-                    offlineCache.saveDetail(item.url, detail)
-                    _detailState.value = DetailUiState(
+                    viewModelScope.launch(Dispatchers.IO) {
+                        offlineCache.saveDetail(item.url, detail)
+                    }
+                    val loaded = DetailUiState(
                         item = item,
                         detail = detail,
                         isLoading = false,
                         error = null
                     )
+                    synchronized(detailMemCache) { detailMemCache[item.url] = loaded }
+                    _detailState.value = loaded
                     repo.fetchSimilar(item.url, item.kind)
                         .onSuccess { similarItems ->
                             if (token != detailToken) return@onSuccess
                             val current = _detailState.value
                             if (current.item?.url == item.url) {
-                                _detailState.value = current.copy(
+                                val updated = current.copy(
                                     similar = similarItems
                                         .filterNot { it.url == item.url }
                                         .distinctBy { it.url }
                                 )
+                                synchronized(detailMemCache) { detailMemCache[item.url] = updated }
+                                _detailState.value = updated
                             }
                         }
                     if (item.kind != "movies" && item.kind != "movie") {
                         val cp = runCatching { repo.findEditionCounterpart(item) }.getOrNull()
                         if (token == detailToken && cp != null && _detailState.value.item?.url == item.url) {
-                            _detailState.value = _detailState.value.copy(counterpart = cp)
+                            val updated = _detailState.value.copy(counterpart = cp)
+                            synchronized(detailMemCache) { detailMemCache[item.url] = updated }
+                            _detailState.value = updated
                         }
                     }
                 }
@@ -885,9 +915,10 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             val app = getApplication<Application>()
             val isTv = app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
-            val count = if (isTv) 12 else 24
-            val width = if (isTv) 300 else 420
-            val height = if (isTv) 450 else 630
+            // Must match PosterCard exact decode size & cache key; otherwise Coil decodes every poster twice.
+            val count = if (isTv) 6 else 16
+            val width = POSTER_TV_DECODE_WIDTH
+            val height = POSTER_TV_DECODE_HEIGHT
             val loader = app.imageLoader
             urls.asSequence()
                 .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
@@ -897,7 +928,11 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
                     loader.enqueue(
                         ImageRequest.Builder(app)
                             .data(url)
+                            .memoryCacheKey("poster:$url:${width}x$height")
+                            .diskCacheKey(url)
                             .size(width, height)
+                            .precision(Precision.INEXACT)
+                            .crossfade(false)
                             .build()
                     )
                 }
@@ -916,6 +951,7 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val REFRESH_COOLDOWN_MS = 3_000L
         const val MAX_PREFETCH_ENTRIES = 12
+        const val MAX_DETAIL_MEM_ENTRIES = 8
         const val PREFETCH_TTL_MS = 5 * 60 * 1000L
     }
 }

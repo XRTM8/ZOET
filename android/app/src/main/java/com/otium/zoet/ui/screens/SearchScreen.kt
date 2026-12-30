@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -134,6 +135,7 @@ fun SearchScreen(
     onFocusRequestConsumed: () -> Unit = {},
     onQueryChange: (String) -> Unit,
     onSearch: (String?) -> Unit,
+    onClearRecentSearches: () -> Unit = {},
     onLoadMore: () -> Unit = {},
     onSelectCategory: (CategoryItem) -> Unit = {},
     onClearCategory: () -> Unit = {},
@@ -322,6 +324,37 @@ fun SearchScreen(
                     .fillMaxWidth()
                     .padding(bottom = 12.dp)
             ) {
+                item(key = "clear_recents") {
+                    Surface(
+                        color = Color(0xFF1A1010),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.tvFocusableItem(
+                            shape = RoundedCornerShape(18.dp),
+                            focusedScale = 1.04f,
+                            unfocusedBorderColor = Color(0xFF3A1E1E),
+                            onClick = onClearRecentSearches
+                        )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = "مسح سجل البحث",
+                                tint = Color(0xFFF08A84),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "مسح السجل",
+                                style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Rtl),
+                                color = Color(0xFFF08A84),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 items(dedupedRecents, key = { "recent:${it.lowercase()}" }) { q ->
                     Surface(
                         color = ZoetSurfaceRaised,
@@ -747,35 +780,32 @@ private fun TvMinimalPatternCategoryCard(
     category: CategoryItem,
     onClick: () -> Unit
 ) {
-    val shape = remember { RoundedCornerShape(16.dp) }
+    val shape = remember { RoundedCornerShape(14.dp) }
     var isFocused by remember { mutableStateOf(false) }
-
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.045f else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "categoryScale"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFFF2F2F0) else Color.White.copy(alpha = 0.08f),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "categoryBorder"
-    )
+    val borderColor = if (isFocused) Color(0xFFF2F2F0) else Color.White.copy(alpha = 0.08f)
 
     Box(
         modifier = Modifier
-            .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
+            .zIndex(if (isFocused) 2f else 0f)
             .fillMaxWidth()
-            .height(84.dp)
+            .height(82.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(shape)
-            .background(
-                if (isFocused) Color(0xFF1F1F1F) else Color(0xFF101010)
-            )
+            .background(if (isFocused) Color(0xFF1F1F1F) else Color(0xFF101010))
             .border(BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor), shape)
-            .onFocusChanged { isFocused = it.isFocused }
+            .onFocusChanged { state ->
+                val f = state.isFocused
+                if (isFocused != f) isFocused = f
+            }
             .clickable(onClick = onClick)
     ) {
         Icon(

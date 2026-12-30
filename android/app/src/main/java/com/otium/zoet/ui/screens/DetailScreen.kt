@@ -55,8 +55,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -74,6 +74,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import com.otium.zoet.ui.components.POSTER_TV_DECODE_HEIGHT
+import com.otium.zoet.ui.components.POSTER_TV_DECODE_WIDTH
 import kotlinx.coroutines.delay
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.data.EpisodeItem
@@ -130,14 +133,20 @@ fun DetailScreen(
     val backdropRequest = remember(backdropUrl) {
         ImageRequest.Builder(context)
             .data(backdropUrl)
+            .memoryCacheKey("backdrop:$backdropUrl:640x360")
+            .diskCacheKey(backdropUrl)
             .size(640, 360)
+            .precision(Precision.INEXACT)
             .crossfade(false)
             .build()
     }
     val heroPosterRequest = remember(backdropUrl) {
         ImageRequest.Builder(context)
             .data(backdropUrl)
+            .memoryCacheKey("hero:$backdropUrl:380x570")
+            .diskCacheKey(backdropUrl)
             .size(380, 570)
+            .precision(Precision.INEXACT)
             .crossfade(false)
             .build()
     }
@@ -147,44 +156,41 @@ fun DetailScreen(
             .fillMaxSize()
             .background(ZoetBackground)
     ) {
-        // Ambient cinema backdrop wash fading smoothly into Neutral Obsidian
+        // Ambient cinema backdrop: direct alpha avoids offscreen saveLayer; single drawWithCache merges both gradients.
         if (backdropUrl.isNotBlank()) {
             AsyncImage(
                 model = backdropRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alpha = 0.28f,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(460.dp)
-                    .alpha(0.26f)
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(460.dp)
-                    .background(
-                        Brush.verticalGradient(
+                    .drawWithCache {
+                        val vertical = Brush.verticalGradient(
                             colors = listOf(
                                 Color(0xFF050505).copy(alpha = 0.25f),
                                 Color(0xFF050505).copy(alpha = 0.68f),
                                 ZoetBackground
                             )
                         )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(460.dp)
-                    .background(
-                        Brush.horizontalGradient(
+                        val horizontal = Brush.horizontalGradient(
                             colors = listOf(
                                 ZoetBackground.copy(alpha = 0.88f),
                                 Color.Transparent,
                                 ZoetBackground.copy(alpha = 0.70f)
                             )
                         )
-                    )
+                        onDrawBehind {
+                            drawRect(vertical)
+                            drawRect(horizontal)
+                        }
+                    }
             )
         }
 
@@ -684,30 +690,32 @@ private fun SimilarPosterCard(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.05f else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "similarScale"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFFF2F2F0) else ZoetHairline,
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "similarBorder"
-    )
-    val shape = remember { RoundedCornerShape(11.dp) }
+    val borderColor = if (isFocused) Color(0xFFF2F2F0) else ZoetHairline
+    val shape = remember { RoundedCornerShape(10.dp) }
     val posterRequest = remember(item.poster) {
         ImageRequest.Builder(context)
             .data(item.poster)
-            .size(240, 360)
+            .memoryCacheKey("poster:${item.poster}:${POSTER_TV_DECODE_WIDTH}x$POSTER_TV_DECODE_HEIGHT")
+            .diskCacheKey(item.poster)
+            .size(POSTER_TV_DECODE_WIDTH, POSTER_TV_DECODE_HEIGHT)
+            .precision(Precision.INEXACT)
             .crossfade(false)
             .build()
     }
 
     Column(
         modifier = Modifier
-            .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
+            .zIndex(if (isFocused) 2f else 0f)
             .width(126.dp)
-            .onFocusChanged { isFocused = it.isFocused }
+            .onFocusChanged { state ->
+                val f = state.isFocused
+                if (isFocused != f) isFocused = f
+            }
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -715,8 +723,9 @@ private fun SimilarPosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
                 }
                 .clip(shape)
                 .background(ZoetSurface)
@@ -757,7 +766,10 @@ private fun SimilarPosterCard(
             color = if (isFocused) Color.White else Color(0xFFDADAE0),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.then(if (isFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
+            modifier = Modifier.then(
+                if (isFocused) Modifier.basicMarquee(iterations = 2, repeatDelayMillis = 2500)
+                else Modifier
+            )
         )
     }
 }

@@ -32,6 +32,7 @@ import com.otium.zoet.data.AppUpdateInfo
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.data.HistoryEntry
 import com.otium.zoet.data.UpdateChecker
+import com.otium.zoet.data.WatchProgress
 import com.otium.zoet.ui.components.OfflineBanner
 import com.otium.zoet.ui.components.SettingsSheet
 import com.otium.zoet.ui.components.TvNavRail
@@ -88,7 +89,7 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
         if (detailStack.lastOrNull()?.url != item.url) {
             detailStack.add(item)
         }
-        viewModel.loadDetail(item)
+        viewModel.loadDetail(item, preferCache = true)
     }
 
     fun popDetail() {
@@ -96,10 +97,45 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
             detailStack.removeAt(detailStack.lastIndex)
             val prev = detailStack.lastOrNull()
             if (prev != null) {
-                viewModel.loadDetail(prev)
+                viewModel.loadDetail(prev, preferCache = true)
             } else if (currentTab == ZoetTab.HOME) {
                 pendingRestoreHomeFocus = true
             }
+        }
+    }
+
+    fun resumeEntry(entry: HistoryEntry, fromHome: Boolean = false) {
+        val item = CatalogueItem(
+            id = entry.id,
+            title = entry.title,
+            poster = entry.poster,
+            url = entry.url,
+            kind = entry.kind
+        )
+        if (fromHome) {
+            lastFocusedHomeUrl = entry.url
+        }
+        if (entry.episodeUrl.isNotEmpty()) {
+            if (item.kind != "movies") {
+                if (detailStack.lastOrNull()?.url != item.url) {
+                    detailStack.add(item)
+                }
+                if (detailState.item?.url != item.url) {
+                    viewModel.loadDetail(item, preferCache = true)
+                }
+            }
+            val title = if (entry.episodeNumber > 0) {
+                "${entry.title} - ${entry.episodeTitle.ifEmpty { "الحلقة ${entry.episodeNumber}" }}"
+            } else entry.title
+            viewModel.startPlayback(
+                item = item,
+                targetUrl = entry.episodeUrl,
+                title = title,
+                epNum = entry.episodeNumber,
+                epTitle = entry.episodeTitle
+            )
+        } else {
+            openDetail(item, fromHome = fromHome)
         }
     }
 
@@ -116,9 +152,13 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
     }
 
     if (playerState.isActive) {
-        val savedPos = history.firstOrNull {
-            it.url == playerState.item?.url && it.episodeNumber == playerState.episodeNumber
-        }?.positionMs ?: 0L
+        // Compute initialPositionMs once per playback session so 10s progress saves never force unnecessary seeks/rebuilds.
+        val savedPos = remember(playerState.item?.url, playerState.episodeNumber, playerState.episodeUrl) {
+            val match = history.firstOrNull {
+                it.url == playerState.item?.url && it.episodeNumber == playerState.episodeNumber
+            }
+            if (match != null && WatchProgress.isResumable(match)) match.positionMs else 0L
+        }
         val sameSeriesDetail = detailState.item?.url == playerState.item?.url
         val episodes = if (sameSeriesDetail) detailState.detail?.episodes.orEmpty() else emptyList()
         val currentEpIdx = episodes.indexOfFirst { it.number == playerState.episodeNumber }
@@ -331,38 +371,7 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                     onRetry = { viewModel.loadHome(reset = true) },
                                     onToggleFavourite = { viewModel.toggleFavourite(it) },
                                     onRemoveHistory = { viewModel.removeHistory(it) },
-                                    onResumeHistory = { entry ->
-                                        val item = CatalogueItem(
-                                            id = entry.id,
-                                            title = entry.title,
-                                            poster = entry.poster,
-                                            url = entry.url,
-                                            kind = entry.kind
-                                        )
-                                        lastFocusedHomeUrl = entry.url
-                                        if (entry.episodeUrl.isNotEmpty()) {
-                                            if (item.kind != "movies") {
-                                                if (detailStack.lastOrNull()?.url != item.url) {
-                                                    detailStack.add(item)
-                                                }
-                                                if (detailState.item?.url != item.url) {
-                                                    viewModel.loadDetail(item)
-                                                }
-                                            }
-                                            val title = if (entry.episodeNumber > 0) {
-                                                "${entry.title} - ${entry.episodeTitle.ifEmpty { "الحلقة ${entry.episodeNumber}" }}"
-                                            } else entry.title
-                                            viewModel.startPlayback(
-                                                item = item,
-                                                targetUrl = entry.episodeUrl,
-                                                title = title,
-                                                epNum = entry.episodeNumber,
-                                                epTitle = entry.episodeTitle
-                                            )
-                                        } else {
-                                            openDetail(item, fromHome = true)
-                                        }
-                                    },
+                                    onResumeHistory = { entry -> resumeEntry(entry, fromHome = true) },
                                     onItemClick = { item -> openDetail(item, fromHome = true) }
                                 )
                                 ZoetTab.SEARCH -> SearchScreen(
@@ -374,6 +383,7 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                     onFocusRequestConsumed = { searchFocusTrigger = 0 },
                                     onQueryChange = { viewModel.updateSearchQuery(it) },
                                     onSearch = { viewModel.performSearch(it) },
+                                    onClearRecentSearches = { viewModel.clearRecentSearches() },
                                     onLoadMore = { viewModel.loadMoreSearch() },
                                     onSelectCategory = { viewModel.selectSearchCategory(it) },
                                     onClearCategory = { viewModel.clearSearchCategory() },
@@ -390,6 +400,8 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                     onFocusRequestConsumed = { libraryFocusTrigger = 0 },
                                     onToggleFavourite = { viewModel.toggleFavourite(it) },
                                     onRemoveHistory = { viewModel.removeHistory(it) },
+                                    onClearAllHistory = { viewModel.clearAllHistory() },
+                                    onResumeHistory = { entry -> resumeEntry(entry, fromHome = false) },
                                     onExploreHome = {
                                         currentTab = ZoetTab.HOME
                                         pendingRestoreHomeFocus = true

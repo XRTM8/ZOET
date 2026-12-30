@@ -145,6 +145,7 @@ class LocalStore(private val context: Context) {
             runCatching {
                 db.removeHistory(url)
                 _history.value = db.getHistory()
+                _episodeProgress.value = db.getEpisodeProgress()
             }
         }
     }

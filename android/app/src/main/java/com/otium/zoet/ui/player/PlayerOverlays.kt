@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,8 +72,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -138,6 +143,7 @@ enum class PlayerOptionsTab(val label: String) {
 fun BoxScope.PlayerTopBar(
     title: String,
     subtitle: String = "",
+    sleepTimerRemainingMinutes: Int = 0,
     onBack: () -> Unit
 ) {
     Row(
@@ -185,6 +191,29 @@ fun BoxScope.PlayerTopBar(
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (sleepTimerRemainingMinutes > 0) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.60f))
+                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Icon(
+                    Icons.Default.Bedtime,
+                    contentDescription = "مؤقت النوم",
+                    tint = Color(0xFFF2F2F0),
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "${sleepTimerRemainingMinutes}د",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = Color(0xFFF2F2F0)
                 )
             }
         }
@@ -237,6 +266,11 @@ fun BoxScope.PlayerBottomBar(
     positionMs: Long,
     durationMs: Long,
     bufferedPositionMs: Long = 0L,
+    scrubPreviewMs: Long = -1L,
+    seekBarFocusRequester: FocusRequester = remember { FocusRequester() },
+    onSeekBarFocusChanged: (Boolean) -> Unit = {},
+    onScrubStep: (Int) -> Unit = {},
+    onCommitScrub: () -> Unit = {},
     hasPreviousEpisode: Boolean = false,
     hasNextEpisode: Boolean = false,
     hasEpisodes: Boolean = false,
@@ -251,19 +285,12 @@ fun BoxScope.PlayerBottomBar(
     onOpenSubtitlesTab: () -> Unit = {},
     onOpenOptionsSheet: () -> Unit = {}
 ) {
-    val rawProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val rawBuffered = if (durationMs > 0L) (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(rawProgress, 1f) else 0f
-    val progress by animateFloatAsState(
-        targetValue = rawProgress,
-        animationSpec = tween(durationMillis = 120),
-        label = "seekProgress"
-    )
-    val buffered by animateFloatAsState(
-        targetValue = rawBuffered,
-        animationSpec = tween(durationMillis = 180),
-        label = "bufferProgress"
-    )
-    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    val isScrubbing = scrubPreviewMs >= 0L
+    val effectivePosMs = if (isScrubbing) scrubPreviewMs else positionMs
+    val playProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val rawProgress = if (durationMs > 0L) (effectivePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val rawBuffered = if (durationMs > 0L) (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(playProgress, 1f) else 0f
+    val remainingMs = (durationMs - effectivePosMs).coerceAtLeast(0L)
 
     Column(
         modifier = Modifier
@@ -288,92 +315,149 @@ fun BoxScope.PlayerBottomBar(
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = ZoetBidi.formatTimeMs(positionMs),
+                text = ZoetBidi.formatTimeMs(effectivePosMs),
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                color = Color.White
+                color = Color.White,
+                fontWeight = if (isScrubbing) FontWeight.Bold else FontWeight.Medium
             )
 
             var barFocused by remember { mutableStateOf(false) }
-            var trackWidthPx by remember { mutableIntStateOf(0) }
-            val trackHeight by animateDpAsState(
-                targetValue = if (barFocused) 7.dp else 4.dp,
-                animationSpec = tween(120),
+            var barWidthPx by remember { mutableIntStateOf(0) }
+            val trackHeightState = animateDpAsState(
+                targetValue = if (barFocused || isScrubbing) 8.dp else 4.dp,
+                animationSpec = tween(110),
                 label = "seekTrackHeight"
             )
-            val thumbSize by animateDpAsState(
-                targetValue = if (barFocused) 16.dp else 10.dp,
-                animationSpec = tween(120),
+            val thumbSizeState = animateDpAsState(
+                targetValue = when {
+                    isScrubbing -> 18.dp
+                    barFocused -> 16.dp
+                    else -> 10.dp
+                },
+                animationSpec = tween(110),
                 label = "seekThumbSize"
             )
-            val thumbPx = with(LocalDensity.current) { thumbSize.toPx() }
+            val trackBg = Color.White.copy(alpha = if (barFocused || isScrubbing) 0.28f else 0.20f)
+            val bufferBg = Color.White.copy(alpha = 0.34f)
+            val playGhostBg = Color.White.copy(alpha = 0.45f)
+            val thumbRingColor = Color.Black.copy(alpha = 0.65f)
 
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(26.dp)
-                    .onSizeChanged { trackWidthPx = it.width }
-                    .onFocusChanged { barFocused = it.isFocused }
-                    .focusable()
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionRight -> {
-                                onForward()
-                                true
-                            }
-                            Key.DirectionLeft -> {
-                                onRewind()
-                                true
-                            }
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                onTogglePlayPause()
-                                true
-                            }
-                            else -> false
-                        }
-                    },
+                    .height(30.dp)
+                    .onSizeChanged { barWidthPx = it.width },
                 contentAlignment = Alignment.CenterStart
             ) {
-                Box(
+                // Single Canvas draw pass — zero child layout passes per playback/scrub tick.
+                Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(trackHeight)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (barFocused) 0.28f else 0.20f))
+                        .height(30.dp)
+                        .focusRequester(seekBarFocusRequester)
+                        .onFocusChanged { state ->
+                            val f = state.isFocused
+                            if (barFocused != f) {
+                                barFocused = f
+                                onSeekBarFocusChanged(f)
+                            }
+                        }
+                        .focusable()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionRight -> {
+                                    onScrubStep(1)
+                                    true
+                                }
+                                Key.DirectionLeft -> {
+                                    onScrubStep(-1)
+                                    true
+                                }
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                    if (isScrubbing) {
+                                        onCommitScrub()
+                                    } else {
+                                        onTogglePlayPause()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
                 ) {
-                    if (buffered > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(buffered)
-                                .height(trackHeight)
-                                .background(Color.White.copy(alpha = 0.34f))
+                    val th = trackHeightState.value.toPx()
+                    val ty = (size.height - th) / 2f
+                    val tr = CornerRadius(th / 2f, th / 2f)
+                    drawRoundRect(
+                        color = trackBg,
+                        topLeft = Offset(0f, ty),
+                        size = Size(size.width, th),
+                        cornerRadius = tr
+                    )
+                    if (rawBuffered > 0f) {
+                        drawRoundRect(
+                            color = bufferBg,
+                            topLeft = Offset(0f, ty),
+                            size = Size(size.width * rawBuffered, th),
+                            cornerRadius = tr
                         )
                     }
-                    if (progress > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(progress)
-                                .height(trackHeight)
-                                .background(Color.White)
+                    if (isScrubbing && playProgress > 0f) {
+                        // Subtle ghost showing actual current playback position while thumb scrubs freely
+                        drawRoundRect(
+                            color = playGhostBg,
+                            topLeft = Offset(0f, ty),
+                            size = Size(size.width * playProgress, th),
+                            cornerRadius = tr
+                        )
+                    }
+                    if (rawProgress > 0f) {
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(0f, ty),
+                            size = Size(size.width * rawProgress, th),
+                            cornerRadius = tr
+                        )
+                    }
+                    val thumbRadius = thumbSizeState.value.toPx() / 2f
+                    val cx = (thumbRadius + (size.width - thumbRadius * 2f) * rawProgress)
+                        .coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
+                    val cy = size.height / 2f
+                    drawCircle(color = Color.White, radius = thumbRadius, center = Offset(cx, cy))
+                    if (barFocused || isScrubbing) {
+                        drawCircle(
+                            color = thumbRingColor,
+                            radius = thumbRadius,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 2.dp.toPx())
                         )
                     }
                 }
-                if (trackWidthPx > 0) {
-                    val thumbOffset = ((trackWidthPx - thumbPx) * progress).roundToInt().coerceAtLeast(0)
+
+                // Floating preview pill right above the thumb while scrubbing freely
+                if (isScrubbing && barWidthPx > 0) {
+                    val pillHalfPx = with(LocalDensity.current) { 38.dp.toPx() }
+                    val offsetX = ((barWidthPx * rawProgress) - pillHalfPx)
+                        .coerceIn(0f, (barWidthPx - pillHalfPx * 2f).coerceAtLeast(0f))
+                        .roundToInt()
+                    val offsetY = with(LocalDensity.current) { (-34).dp.roundToPx() }
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(thumbOffset, 0) }
-                            .size(thumbSize)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .then(
-                                if (barFocused) {
-                                    Modifier.border(BorderStroke(2.dp, Color.Black.copy(alpha = 0.55f)), CircleShape)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                    )
+                            .offset { IntOffset(offsetX, offsetY) }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xF0101010))
+                            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = ZoetBidi.formatTimeMs(effectivePosMs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
@@ -455,28 +539,21 @@ private fun TvPrimaryPlayButton(
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.09f else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "playBtnScale"
     )
-    val bg by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFFF2F2F0) else Color(0xFF0A0A0A).copy(alpha = 0.78f),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "playBtnBg"
-    )
-    val tint by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "playBtnTint"
-    )
+    val bg = if (isFocused) Color(0xFFF2F2F0) else Color(0xFF0A0A0A).copy(alpha = 0.78f)
+    val tint = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(68.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(CircleShape)
             .background(bg)
@@ -484,7 +561,10 @@ private fun TvPrimaryPlayButton(
                 if (!isFocused) Modifier.border(BorderStroke(1.25.dp, Color.White.copy(alpha = 0.28f)), CircleShape)
                 else Modifier
             )
-            .onFocusChanged { isFocused = it.isFocused }
+            .onFocusChanged { state ->
+                val f = state.isFocused
+                if (isFocused != f) isFocused = f
+            }
             .clickable(onClick = onClick)
     ) {
         Icon(
@@ -505,34 +585,23 @@ private fun TvGhostIconButton(
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.08f else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "ghostIconScale"
     )
-    val bg by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFFF2F2F0) else Color.Black.copy(alpha = 0.58f),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "ghostIconBg"
-    )
-    val tint by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "ghostIconTint"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.Transparent else Color.White.copy(alpha = 0.22f),
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "ghostIconBorder"
-    )
+    val bg = if (isFocused) Color(0xFFF2F2F0) else Color.Black.copy(alpha = 0.58f)
+    val tint = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0)
+    val borderColor = if (isFocused) Color.Transparent else Color.White.copy(alpha = 0.22f)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(sizeDp.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(CircleShape)
             .background(bg)
@@ -540,7 +609,10 @@ private fun TvGhostIconButton(
                 if (borderColor.alpha > 0.01f) Modifier.border(BorderStroke(1.dp, borderColor), CircleShape)
                 else Modifier
             )
-            .onFocusChanged { isFocused = it.isFocused }
+            .onFocusChanged { state ->
+                val f = state.isFocused
+                if (isFocused != f) isFocused = f
+            }
             .clickable(onClick = onClick)
     ) {
         Icon(
@@ -561,38 +633,31 @@ private fun TvGhostActionPill(
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.05f else 1f,
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "ghostPillScale"
     )
-    val bg by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color(0xFFF2F2F0)
-            active -> Color.Black.copy(alpha = 0.68f)
-            else -> Color.Black.copy(alpha = 0.46f)
-        },
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "ghostPillBg"
-    )
-    val fg by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color(0xFF050505)
-            active -> Color(0xFFF2F2F0)
-            else -> Color(0xFFF2F2F0).copy(alpha = 0.88f)
-        },
-        animationSpec = ZoetMotion.colorTween(110),
-        label = "ghostPillFg"
-    )
-    val shape = RoundedCornerShape(20.dp)
+    val bg = when {
+        isFocused -> Color(0xFFF2F2F0)
+        active -> Color.Black.copy(alpha = 0.68f)
+        else -> Color.Black.copy(alpha = 0.46f)
+    }
+    val fg = when {
+        isFocused -> Color(0xFF050505)
+        active -> Color(0xFFF2F2F0)
+        else -> Color(0xFFF2F2F0).copy(alpha = 0.88f)
+    }
+    val shape = remember { RoundedCornerShape(20.dp) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(shape)
             .background(bg)
@@ -602,7 +667,10 @@ private fun TvGhostActionPill(
                     shape
                 ) else Modifier
             )
-            .onFocusChanged { isFocused = it.isFocused }
+            .onFocusChanged { state ->
+                val f = state.isFocused
+                if (isFocused != f) isFocused = f
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
@@ -855,6 +923,7 @@ fun PlayerOptionsSheet(
     resizeModeIndex: Int,
     audioBoostEnabled: Boolean,
     sleepTimerMinutes: Int,
+    sleepTimerRemainingMinutes: Int = 0,
     onSelectStream: (Int, StreamSource) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
     onChangeSubtitleSize: (Int) -> Unit,
@@ -1096,8 +1165,15 @@ fun PlayerOptionsSheet(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "مؤقت النوم",
-                                        style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Rtl),
+                                        text = if (sleepTimerRemainingMinutes > 0) {
+                                            "مؤقت النوم  ·  متبقي ${sleepTimerRemainingMinutes}د"
+                                        } else {
+                                            "مؤقت النوم"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            textDirection = TextDirection.Rtl,
+                                            fontFeatureSettings = "tnum"
+                                        ),
                                         color = ZoetTextSecondary
                                     )
                                 }

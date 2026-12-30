@@ -25,14 +25,16 @@ object ExoPlayerFactory {
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
         val trackSelector = DefaultTrackSelector(context)
+        // Sized for 2 GB RAM Android TV SoCs (e.g. TCL P725 / RTD2851) so 1080p/4K streams never trigger GC stalls or OOM.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 20_000,
-                /* maxBufferMs = */ 60_000,
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 35_000,
                 /* bufferForPlaybackMs = */ 1_500,
                 /* bufferForPlaybackAfterRebufferMs = */ 2_500
             )
-            .setBackBuffer(15_000, true)
+            .setTargetBufferBytes(16 * 1024 * 1024)
+            .setBackBuffer(10_000, true)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val httpFactory = DefaultHttpDataSource.Factory()

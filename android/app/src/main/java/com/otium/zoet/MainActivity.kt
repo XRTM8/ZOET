@@ -9,6 +9,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import coil.imageLoader
 import com.krmzi.app.RustApi
 import com.otium.zoet.ui.ZoetAppShell
 import com.otium.zoet.ui.ZoetViewModel
@@ -31,9 +32,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { imageLoader.memoryCache?.trimMemory(level) }
+        }
         if (level >= TRIM_MEMORY_BACKGROUND) {
+            runCatching { imageLoader.memoryCache?.clear() }
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { RustApi.trimMemory() }
             }

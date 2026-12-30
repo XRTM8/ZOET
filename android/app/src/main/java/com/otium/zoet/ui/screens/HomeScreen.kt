@@ -1,10 +1,12 @@
 package com.otium.zoet.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -69,13 +73,12 @@ import com.otium.zoet.ui.components.CapsuleStyle
 import com.otium.zoet.ui.components.PosterCard
 import com.otium.zoet.ui.components.QuickActionSheet
 import com.otium.zoet.ui.components.ResumeWatchPill
-import com.otium.zoet.ui.components.TvFloatingHairlineTabs
 import com.otium.zoet.ui.components.TvPosterGridSkeleton
+import com.otium.zoet.ui.components.TvSlidingSegmentedCapsule
 import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.components.tvFocusableItem
 import com.otium.zoet.ui.theme.ZoetBorder
 import com.otium.zoet.ui.theme.ZoetBorderStrong
-import com.otium.zoet.ui.theme.ZoetMotion
 import com.otium.zoet.ui.theme.ZoetSurface
 import com.otium.zoet.ui.theme.ZoetSurfaceRaised
 import com.otium.zoet.ui.theme.ZoetTextSecondary
@@ -132,8 +135,13 @@ fun HomeScreen(
         }
     }
 
-    val showScrollTop by remember {
-        derivedStateOf { gridState.firstVisibleItemIndex >= 5 }
+    var headerHasFocus by remember { mutableStateOf(false) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    // Reclaims ~58dp (~11% of 540dp TV viewport) while scrolling down through posters; stays visible if focused.
+    val headerVisible by remember {
+        derivedStateOf {
+            headerHasFocus || sortMenuExpanded || gridState.firstVisibleItemIndex < 5
+        }
     }
 
     LaunchedEffect(shouldLoadMore) {
@@ -189,30 +197,74 @@ fun HomeScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Single clean top row: Floating Hairline kind tabs + compact Sort trigger + icon Refresh
-            var sortMenuExpanded by remember { mutableStateOf(false) }
+            // Unified TV capsule header: collapses smoothly while scrolling deep into posters to free vertical space.
             val currentSortLabel = HOME_SORTS.getOrNull(selectedSortIdx)?.second ?: "الأحدث"
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            AnimatedVisibility(
+                visible = headerVisible,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
             ) {
-                TvFloatingHairlineTabs(
-                    options = HOME_KINDS,
-                    selectedIndex = selectedKindIdx,
-                    label = { it.second },
-                    onSelect = { _, pair -> onSwitchKind(pair.first) },
-                    horizontalPadding = 14.dp,
-                    verticalPadding = 8.dp
-                )
-
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { state ->
+                            val f = state.hasFocus
+                            if (headerHasFocus != f) headerHasFocus = f
+                        }
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box {
+                    TvSlidingSegmentedCapsule(
+                        options = HOME_KINDS,
+                        selectedIndex = selectedKindIdx,
+                        label = { it.second },
+                        onSelect = { _, pair -> onSwitchKind(pair.first) },
+                        style = CapsuleStyle.SOLID_LIGHT,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 7.dp,
+                        cornerRadius = 18.dp
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (state.items.size > 1) {
+                            Surface(
+                                color = ZoetSurface,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.tvFocusableItem(
+                                    shape = RoundedCornerShape(18.dp),
+                                    focusedScale = 1.05f,
+                                    unfocusedBorderColor = ZoetBorder,
+                                    onClick = {
+                                        val pick = state.items.random()
+                                        onItemClick(pick)
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Shuffle,
+                                        contentDescription = "فاجئني",
+                                        tint = ZoetTextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "فاجئني",
+                                        style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Rtl),
+                                        color = Color(0xFFF2F2F0)
+                                    )
+                                }
+                            }
+                        }
+
+                        Box {
                         val selectedSortFocus = remember { FocusRequester() }
                         LaunchedEffect(sortMenuExpanded) {
                             if (sortMenuExpanded) {
@@ -351,6 +403,7 @@ fun HomeScreen(
                             )
                         }
                     }
+                    }
                 }
             }
 
@@ -442,54 +495,48 @@ fun HomeScreen(
                                     span = { GridItemSpan(maxLineSpan) },
                                     contentType = "resume"
                                 ) {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = true,
-                                        enter = ZoetMotion.capsuleEnter,
-                                        exit = ZoetMotion.capsuleExit
-                                    ) {
-                                        if (recentHistory.size == 1) {
-                                            val latest = recentHistory.first()
-                                            ResumeWatchPill(
-                                                entry = latest,
-                                                modifier = Modifier.focusRequester(firstResumeFocus),
-                                                onClick = { onResumeHistory(latest) },
-                                                onLongClick = {
-                                                    quickActionItem = CatalogueItem(
-                                                        id = latest.id,
-                                                        title = latest.title,
-                                                        poster = latest.poster,
-                                                        url = latest.url,
-                                                        kind = latest.kind
-                                                    ) to true
-                                                }
-                                            )
-                                        } else {
-                                            LazyRow(
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                itemsIndexed(
-                                                    recentHistory,
-                                                    key = { _, it -> "resume:${it.url}" },
-                                                    contentType = { _, _ -> "resume_pill" }
-                                                ) { idx, entry ->
-                                                    ResumeWatchPill(
-                                                        entry = entry,
-                                                        onClick = { onResumeHistory(entry) },
-                                                        onLongClick = {
-                                                            quickActionItem = CatalogueItem(
-                                                                id = entry.id,
-                                                                title = entry.title,
-                                                                poster = entry.poster,
-                                                                url = entry.url,
-                                                                kind = entry.kind
-                                                            ) to true
-                                                        },
-                                                        modifier = Modifier
-                                                            .width(326.dp)
-                                                            .then(if (idx == 0) Modifier.focusRequester(firstResumeFocus) else Modifier)
-                                                    )
-                                                }
+                                    if (recentHistory.size == 1) {
+                                        val latest = recentHistory.first()
+                                        ResumeWatchPill(
+                                            entry = latest,
+                                            modifier = Modifier.focusRequester(firstResumeFocus),
+                                            onClick = { onResumeHistory(latest) },
+                                            onLongClick = {
+                                                quickActionItem = CatalogueItem(
+                                                    id = latest.id,
+                                                    title = latest.title,
+                                                    poster = latest.poster,
+                                                    url = latest.url,
+                                                    kind = latest.kind
+                                                ) to true
+                                            }
+                                        )
+                                    } else {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            itemsIndexed(
+                                                recentHistory,
+                                                key = { _, it -> "resume:${it.url}" },
+                                                contentType = { _, _ -> "resume_pill" }
+                                            ) { idx, entry ->
+                                                ResumeWatchPill(
+                                                    entry = entry,
+                                                    onClick = { onResumeHistory(entry) },
+                                                    onLongClick = {
+                                                        quickActionItem = CatalogueItem(
+                                                            id = entry.id,
+                                                            title = entry.title,
+                                                            poster = entry.poster,
+                                                            url = entry.url,
+                                                            kind = entry.kind
+                                                        ) to true
+                                                    },
+                                                    modifier = Modifier
+                                                        .width(326.dp)
+                                                        .then(if (idx == 0) Modifier.focusRequester(firstResumeFocus) else Modifier)
+                                                )
                                             }
                                         }
                                     }
@@ -567,46 +614,6 @@ fun HomeScreen(
                             }
                         }
                     }
-                }
-            }
-        }
-
-        // Scroll-to-top capsule pill
-        AnimatedVisibility(
-            visible = showScrollTop,
-            enter = fadeIn() + scaleIn(initialScale = 0.9f),
-            exit = fadeOut() + scaleOut(targetScale = 0.9f),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 18.dp + navBottom)
-        ) {
-            Surface(
-                color = ZoetSurfaceRaised.copy(alpha = 0.95f),
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, ZoetBorderStrong),
-                modifier = Modifier.tvFocusableItem(
-                    shape = RoundedCornerShape(22.dp),
-                    focusedScale = 1.06f,
-                    unfocusedBorderColor = ZoetBorderStrong,
-                    onClick = { scope.launch { gridState.animateScrollToItem(0) } }
-                )
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.KeyboardArrowUp,
-                        contentDescription = "للأعلى",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "للأعلى",
-                        style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Rtl),
-                        color = Color.White
-                    )
                 }
             }
         }
