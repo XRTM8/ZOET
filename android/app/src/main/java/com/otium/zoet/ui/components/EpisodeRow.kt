@@ -70,23 +70,31 @@ fun EpisodeRow(
         animationSpec = tween(durationMillis = 280),
         label = "epProgress"
     )
-    val rowShape = RoundedCornerShape(12.dp)
-    val labelText = ZoetBidi.formatEpisodeLabel(episode.number, episode.title)
-    val numText = if (episode.number > 0) String.format(Locale.US, "%02d", episode.number) else "•"
+    val rowShape = remember { RoundedCornerShape(13.dp) }
+    val labelText = remember(episode.number, episode.title) {
+        ZoetBidi.formatEpisodeLabel(episode.number, episode.title)
+    }
+    val isArabicLabel = remember(labelText) { ZoetBidi.containsArabic(labelText) }
+    val numText = remember(episode.number) {
+        if (episode.number > 0) String.format(Locale.US, "%02d", episode.number) else "•"
+    }
 
     Surface(
         shape = rowShape,
         color = when {
             isFocused -> ZoetSurfaceSelected
             isCurrent -> ZoetSurfaceRaised
-            else -> ZoetSurface
+            else -> Color(0xFF101010)
         },
         modifier = modifier
             .fillMaxWidth()
             .tvFocusableItem(
                 shape = rowShape,
-                focusedScale = 1.015f,
-                unfocusedBorderColor = if (isCurrent) Color.White.copy(alpha = 0.36f) else ZoetBorder,
+                focusedScale = 1.02f,
+                focusedBorderColor = Color(0xFFF2F2F0),
+                focusedBorderWidth = 2.dp,
+                unfocusedBorderColor = Color.White.copy(alpha = if (isCurrent) 0.18f else 0.06f),
+                elevateOnFocus = true,
                 onFocusedChanged = { isFocused = it },
                 onClick = onClick
             )
@@ -109,11 +117,10 @@ fun EpisodeRow(
                     }
                     Box(
                         modifier = Modifier
-                            .width(88.dp)
-                            .height(50.dp)
+                            .width(92.dp)
+                            .height(52.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(ZoetSurfaceVariant)
-                            .border(BorderStroke(1.dp, ZoetHairline), RoundedCornerShape(8.dp))
                     ) {
                         AsyncImage(
                             model = req,
@@ -163,10 +170,10 @@ fun EpisodeRow(
                     Text(
                         text = labelText,
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            textDirection = if (ZoetBidi.containsArabic(labelText)) TextDirection.Rtl else TextDirection.Ltr
+                            textDirection = if (isArabicLabel) TextDirection.Rtl else TextDirection.Ltr
                         ),
                         fontWeight = if (isCurrent || isFocused) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isDone && !isCurrent && !isFocused) ZoetTextSecondary else Color.White,
+                        color = if (isDone && !isCurrent && !isFocused) ZoetTextSecondary else Color(0xFFF2F2F0),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -56,6 +58,7 @@ import com.otium.zoet.ui.components.TvSlidingSegmentedCapsule
 import com.otium.zoet.ui.components.tvFocusRing
 import com.otium.zoet.ui.theme.ZoetTextSecondary
 import com.otium.zoet.ui.util.ZoetBidi
+import kotlinx.coroutines.delay
 
 private val LIBRARY_TABS = listOf("history" to "السجل", "favourites" to "المفضلة")
 
@@ -63,6 +66,8 @@ private val LIBRARY_TABS = listOf("history" to "السجل", "favourites" to "ا
 fun LibraryScreen(
     favourites: List<CatalogueItem>,
     history: List<HistoryEntry>,
+    focusRequestTrigger: Int = 0,
+    onFocusRequestConsumed: () -> Unit = {},
     onToggleFavourite: (CatalogueItem) -> Unit = {},
     onRemoveHistory: (String) -> Unit = {},
     onExploreHome: () -> Unit = {},
@@ -70,7 +75,16 @@ fun LibraryScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var quickActionItem by remember { mutableStateOf<Pair<CatalogueItem, Boolean>?>(null) }
+    val tabFocusRequesters = remember { LIBRARY_TABS.map { FocusRequester() } }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    LaunchedEffect(focusRequestTrigger) {
+        if (focusRequestTrigger > 0) {
+            delay(70)
+            runCatching { tabFocusRequesters[selectedTab.coerceIn(0, 1)].requestFocus() }
+            onFocusRequestConsumed()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -92,6 +106,7 @@ fun LibraryScreen(
                 label = { it.second },
                 icon = { (id, _) -> if (id == "history") Icons.Default.History else Icons.Default.Bookmarks },
                 count = { (id, _) -> if (id == "history") history.size else favourites.size },
+                focusRequesters = tabFocusRequesters,
                 onSelect = { idx, _ -> selectedTab = idx },
                 style = CapsuleStyle.SOLID_LIGHT,
                 horizontalPadding = 16.dp,
@@ -145,7 +160,7 @@ fun LibraryScreen(
                 }
             } else if (isHistory) {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 165.dp),
+                    columns = GridCells.Fixed(5),
                     contentPadding = PaddingValues(
                         start = 24.dp,
                         end = 24.dp,
@@ -166,13 +181,19 @@ fun LibraryScreen(
                                 kind = entry.kind
                             )
                         }
-                        val progress = WatchProgress.ratio(entry.positionMs, entry.durationMs)
-                        val badge = if (entry.episodeNumber > 0) "ح ${entry.episodeNumber}" else null
-                        val subtitle = when {
-                            entry.durationMs > 0L && entry.positionMs in 1L until entry.durationMs ->
-                                "متبقي ${ZoetBidi.formatTimeMs((entry.durationMs - entry.positionMs).coerceAtLeast(0L))}"
-                            entry.positionMs > 0L -> ZoetBidi.formatTimeMs(entry.positionMs)
-                            else -> ""
+                        val progress = remember(entry.positionMs, entry.durationMs) {
+                            WatchProgress.ratio(entry.positionMs, entry.durationMs)
+                        }
+                        val badge = remember(entry.episodeNumber) {
+                            if (entry.episodeNumber > 0) "ح ${entry.episodeNumber}" else null
+                        }
+                        val subtitle = remember(entry.positionMs, entry.durationMs) {
+                            when {
+                                entry.durationMs > 0L && entry.positionMs in 1L until entry.durationMs ->
+                                    "متبقي ${ZoetBidi.formatTimeMs((entry.durationMs - entry.positionMs).coerceAtLeast(0L))}"
+                                entry.positionMs > 0L -> ZoetBidi.formatTimeMs(entry.positionMs)
+                                else -> ""
+                            }
                         }
                         PosterCard(
                             item = item,
@@ -187,7 +208,7 @@ fun LibraryScreen(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 165.dp),
+                    columns = GridCells.Fixed(5),
                     contentPadding = PaddingValues(
                         start = 24.dp,
                         end = 24.dp,

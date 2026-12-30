@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -25,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import com.otium.zoet.data.AppUpdateInfo
 import com.otium.zoet.data.CatalogueItem
@@ -40,6 +42,7 @@ import com.otium.zoet.ui.screens.LibraryScreen
 import com.otium.zoet.ui.screens.PlayerScreen
 import com.otium.zoet.ui.screens.SearchScreen
 import com.otium.zoet.ui.theme.ZoetBackground
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -63,14 +66,53 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
     val activeHomeGridState = if (homeState.kind == "movies") moviesGridState else seriesGridState
     var currentTab by rememberSaveable { mutableStateOf(ZoetTab.HOME) }
     var searchFocusTrigger by remember { mutableIntStateOf(0) }
-    var activeDetailItem by remember { mutableStateOf<CatalogueItem?>(null) }
+    var libraryFocusTrigger by remember { mutableIntStateOf(0) }
+    val detailStack = remember { mutableStateListOf<CatalogueItem>() }
+    val activeDetailItem = detailStack.lastOrNull()
+    var lastFocusedHomeUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingRestoreHomeFocus by remember { mutableStateOf(false) }
+    var initialHomeFocusDone by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var restoreSettingsFocus by remember { mutableStateOf(false) }
+
+    val tabFocusRequesters = remember { ZoetTab.entries.associateWith { FocusRequester() } }
+    val settingsFocusRequester = remember { FocusRequester() }
 
     val scope = rememberCoroutineScope()
 
+    fun openDetail(item: CatalogueItem, fromHome: Boolean = false) {
+        if (fromHome) {
+            lastFocusedHomeUrl = item.url
+        }
+        if (detailStack.lastOrNull()?.url != item.url) {
+            detailStack.add(item)
+        }
+        viewModel.loadDetail(item)
+    }
+
+    fun popDetail() {
+        if (detailStack.isNotEmpty()) {
+            detailStack.removeAt(detailStack.lastIndex)
+            val prev = detailStack.lastOrNull()
+            if (prev != null) {
+                viewModel.loadDetail(prev)
+            } else if (currentTab == ZoetTab.HOME) {
+                pendingRestoreHomeFocus = true
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         availableUpdate = UpdateChecker.checkForUpdate()
+    }
+
+    LaunchedEffect(restoreSettingsFocus, showSettings) {
+        if (restoreSettingsFocus && !showSettings) {
+            delay(60)
+            runCatching { settingsFocusRequester.requestFocus() }
+            restoreSettingsFocus = false
+        }
     }
 
     if (playerState.isActive) {
@@ -101,7 +143,12 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
             hasNextEpisode = nextEp != null,
             isLoading = playerState.isLoading,
             error = playerState.error,
-            onBack = { viewModel.closePlayer() },
+            onBack = {
+                viewModel.closePlayer()
+                if (detailStack.isEmpty() && currentTab == ZoetTab.HOME) {
+                    pendingRestoreHomeFocus = true
+                }
+            },
             onRetry = {
                 val item = playerState.item
                 if (item != null && playerState.episodeUrl.isNotEmpty()) {
@@ -201,7 +248,7 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                     isFavourite = isFav,
                     lastWatchedEpisode = lastEp,
                     episodeProgress = episodeProgress,
-                    onBack = { activeDetailItem = null },
+                    onBack = { popDetail() },
                     onRetry = { viewModel.loadDetail(targetDetail) },
                     onToggleFavourite = { viewModel.toggleFavourite(it) },
                     onPlayMovie = { item ->
@@ -222,24 +269,32 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                             epTitle = ep.title
                         )
                     },
-                    onSelectSimilar = { sim ->
-                        activeDetailItem = sim
-                        viewModel.loadDetail(sim)
-                    }
+                    onSelectSimilar = { sim -> openDetail(sim) }
                 )
             } else {
                 Row(modifier = Modifier.fillMaxSize()) {
                     BackHandler(enabled = currentTab != ZoetTab.HOME && !showSettings) {
                         currentTab = ZoetTab.HOME
+                        pendingRestoreHomeFocus = true
                     }
                     TvNavRail(
                         currentTab = currentTab,
                         hasUpdateBadge = availableUpdate != null,
+                        tabFocusRequesters = tabFocusRequesters,
+                        settingsFocusRequester = settingsFocusRequester,
                         onSelectTab = { tab ->
                             currentTab = tab
-                            if (tab == ZoetTab.SEARCH) {
-                                searchFocusTrigger++
-                                viewModel.ensureCategoriesLoaded()
+                            when (tab) {
+                                ZoetTab.SEARCH -> {
+                                    searchFocusTrigger++
+                                    viewModel.ensureCategoriesLoaded()
+                                }
+                                ZoetTab.LIBRARY -> {
+                                    libraryFocusTrigger++
+                                }
+                                ZoetTab.HOME -> {
+                                    pendingRestoreHomeFocus = true
+                                }
                             }
                         },
                         onHomeReselect = { scope.launch { activeHomeGridState.animateScrollToItem(0) } },
@@ -265,6 +320,10 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                     history = history,
                                     favourites = favourites,
                                     gridState = activeHomeGridState,
+                                    requestInitialFocus = !initialHomeFocusDone && !showSettings,
+                                    restoreFocusUrl = if (pendingRestoreHomeFocus && !showSettings) lastFocusedHomeUrl else null,
+                                    onInitialFocusConsumed = { initialHomeFocusDone = true },
+                                    onRestoreFocusConsumed = { pendingRestoreHomeFocus = false },
                                     onSwitchKind = { viewModel.switchKind(it) },
                                     onSelectSort = { viewModel.selectSort(it) },
                                     onSelectGenre = { viewModel.selectGenre(it) },
@@ -280,9 +339,12 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                             url = entry.url,
                                             kind = entry.kind
                                         )
+                                        lastFocusedHomeUrl = entry.url
                                         if (entry.episodeUrl.isNotEmpty()) {
                                             if (item.kind != "movies") {
-                                                activeDetailItem = item
+                                                if (detailStack.lastOrNull()?.url != item.url) {
+                                                    detailStack.add(item)
+                                                }
                                                 if (detailState.item?.url != item.url) {
                                                     viewModel.loadDetail(item)
                                                 }
@@ -298,14 +360,10 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                                 epTitle = entry.episodeTitle
                                             )
                                         } else {
-                                            activeDetailItem = item
-                                            viewModel.loadDetail(item)
+                                            openDetail(item, fromHome = true)
                                         }
                                     },
-                                    onItemClick = { item ->
-                                        activeDetailItem = item
-                                        viewModel.loadDetail(item)
-                                    }
+                                    onItemClick = { item -> openDetail(item, fromHome = true) }
                                 )
                                 ZoetTab.SEARCH -> SearchScreen(
                                     state = searchState,
@@ -323,21 +381,20 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
                                     onLoadMoreCategory = { viewModel.loadMoreSearchCategory() },
                                     onRetryCategories = { viewModel.ensureCategoriesLoaded(force = true) },
                                     onToggleFavourite = { viewModel.toggleFavourite(it) },
-                                    onItemClick = { item ->
-                                        activeDetailItem = item
-                                        viewModel.loadDetail(item)
-                                    }
+                                    onItemClick = { item -> openDetail(item) }
                                 )
                                 ZoetTab.LIBRARY -> LibraryScreen(
                                     favourites = favourites,
                                     history = history,
+                                    focusRequestTrigger = libraryFocusTrigger,
+                                    onFocusRequestConsumed = { libraryFocusTrigger = 0 },
                                     onToggleFavourite = { viewModel.toggleFavourite(it) },
                                     onRemoveHistory = { viewModel.removeHistory(it) },
-                                    onExploreHome = { currentTab = ZoetTab.HOME },
-                                    onItemClick = { item ->
-                                        activeDetailItem = item
-                                        viewModel.loadDetail(item)
-                                    }
+                                    onExploreHome = {
+                                        currentTab = ZoetTab.HOME
+                                        pendingRestoreHomeFocus = true
+                                    },
+                                    onItemClick = { item -> openDetail(item) }
                                 )
                             }
                         }
@@ -374,7 +431,10 @@ fun ZoetAppShell(viewModel: ZoetViewModel) {
             onClearHistory = { viewModel.clearAllHistory() },
             onExportBackup = { viewModel.exportBackupJson() },
             onImportBackup = { viewModel.importBackupJson(it) },
-            onDismiss = { showSettings = false }
+            onDismiss = {
+                showSettings = false
+                restoreSettingsFocus = true
+            }
         )
     }
 }

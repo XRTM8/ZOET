@@ -34,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -96,11 +98,17 @@ fun PosterCard(
         animationSpec = ZoetMotion.colorTween(110),
         label = "posterYear"
     )
-    val posterShape = RoundedCornerShape(12.dp)
-    val topBadge = badgeOverride ?: if (item.edition == "dubbed") "مدبلج" else null
-    val hasValidRating = item.rating.isNotBlank() && item.rating != "0" && item.rating != "0.0"
+    val posterShape = remember { RoundedCornerShape(12.dp) }
+    val topBadge = remember(badgeOverride, item.edition) {
+        badgeOverride ?: if (item.edition == "dubbed") "مدبلج" else null
+    }
+    val hasValidRating = remember(item.rating) {
+        item.rating.isNotBlank() && item.rating != "0" && item.rating != "0.0"
+    }
     val clampedProgress = progress.coerceIn(0f, 1f)
     val bottomMeta = subtitleOverride ?: item.year
+    val isArabicTitle = remember(item.title) { ZoetBidi.containsArabic(item.title) }
+    val isArabicBadge = remember(topBadge) { !topBadge.isNullOrBlank() && ZoetBidi.containsArabic(topBadge) }
 
     Column(
         modifier = modifier
@@ -181,17 +189,16 @@ fun PosterCard(
                         .padding(7.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(ZoetScrim)
-                        .border(BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)), RoundedCornerShape(7.dp))
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = topBadge,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            textDirection = if (ZoetBidi.containsArabic(topBadge)) TextDirection.Rtl else TextDirection.Ltr,
+                            textDirection = if (isArabicBadge) TextDirection.Rtl else TextDirection.Ltr,
                             fontFeatureSettings = "tnum"
                         ),
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = Color(0xFFF2F2F0),
                         maxLines = 1
                     )
                 }
@@ -205,7 +212,6 @@ fun PosterCard(
                         .padding(start = 7.dp, bottom = if (clampedProgress > 0.02f) 10.dp else 7.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(ZoetScrim)
-                        .border(BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)), RoundedCornerShape(7.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -220,7 +226,7 @@ fun PosterCard(
                             fontFeatureSettings = "tnum"
                         ),
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = Color(0xFFF2F2F0),
                         maxLines = 1
                     )
                 }
@@ -232,13 +238,13 @@ fun PosterCard(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.22f))
+                        .background(Color.White.copy(alpha = 0.20f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(clampedProgress)
                             .height(3.dp)
-                            .background(Color.White)
+                            .background(Color(0xFFF2F2F0))
                     )
                 }
             }
@@ -247,7 +253,7 @@ fun PosterCard(
         Text(
             text = item.title,
             style = MaterialTheme.typography.bodyMedium.copy(
-                textDirection = if (ZoetBidi.containsArabic(item.title)) TextDirection.Rtl else TextDirection.Ltr
+                textDirection = if (isArabicTitle) TextDirection.Rtl else TextDirection.Ltr
             ),
             fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Medium,
             color = titleColor,
@@ -258,7 +264,6 @@ fun PosterCard(
                 .then(if (isFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
         )
         if (bottomMeta.isNotBlank()) {
-            val isArabicTitle = ZoetBidi.containsArabic(item.title)
             Text(
                 text = bottomMeta,
                 style = MaterialTheme.typography.labelSmall.copy(

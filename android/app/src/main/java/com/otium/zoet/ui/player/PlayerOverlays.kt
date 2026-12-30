@@ -28,7 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -105,6 +105,7 @@ import com.otium.zoet.ui.theme.ZoetSurfaceRaised
 import com.otium.zoet.ui.theme.ZoetSurfaceSelected
 import com.otium.zoet.ui.theme.ZoetTextSecondary
 import com.otium.zoet.ui.util.ZoetBidi
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -324,7 +325,7 @@ fun BoxScope.PlayerBottomBar(
                                 onRewind()
                                 true
                             }
-                            Key.DirectionCenter, Key.Enter -> {
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                                 onTogglePlayPause()
                                 true
                             }
@@ -459,31 +460,29 @@ private fun TvPrimaryPlayButton(
         animationSpec = ZoetMotion.focusSpringFloat(),
         label = "playBtnScale"
     )
+    val bg by animateColorAsState(
+        targetValue = if (isFocused) Color(0xFFF2F2F0) else Color(0xFF0A0A0A).copy(alpha = 0.78f),
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "playBtnBg"
+    )
+    val tint by animateColorAsState(
+        targetValue = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "playBtnTint"
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(66.dp)
+            .size(68.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .then(
-                if (isFocused) {
-                    Modifier
-                        .border(BorderStroke(2.5.dp, Color.White), CircleShape)
-                        .padding(3.dp)
-                } else {
-                    Modifier
-                }
-            )
             .clip(CircleShape)
-            .background(Color(0xFF0C0C0C).copy(alpha = 0.68f))
-            .border(
-                BorderStroke(
-                    width = if (isFocused) 2.5.dp else 1.dp,
-                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.22f)
-                ),
-                CircleShape
+            .background(bg)
+            .then(
+                if (!isFocused) Modifier.border(BorderStroke(1.25.dp, Color.White.copy(alpha = 0.28f)), CircleShape)
+                else Modifier
             )
             .onFocusChanged { isFocused = it.isFocused }
             .clickable(onClick = onClick)
@@ -491,7 +490,7 @@ private fun TvPrimaryPlayButton(
         Icon(
             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
             contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
-            tint = Color.White,
+            tint = tint,
             modifier = Modifier.size(34.dp)
         )
     }
@@ -512,12 +511,17 @@ private fun TvGhostIconButton(
         label = "ghostIconScale"
     )
     val bg by animateColorAsState(
-        targetValue = if (isFocused) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+        targetValue = if (isFocused) Color(0xFFF2F2F0) else Color.Black.copy(alpha = 0.58f),
         animationSpec = ZoetMotion.colorTween(110),
         label = "ghostIconBg"
     )
+    val tint by animateColorAsState(
+        targetValue = if (isFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
+        animationSpec = ZoetMotion.colorTween(110),
+        label = "ghostIconTint"
+    )
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else Color.Transparent,
+        targetValue = if (isFocused) Color.Transparent else Color.White.copy(alpha = 0.22f),
         animationSpec = ZoetMotion.colorTween(110),
         label = "ghostIconBorder"
     )
@@ -533,7 +537,7 @@ private fun TvGhostIconButton(
             .clip(CircleShape)
             .background(bg)
             .then(
-                if (borderColor.alpha > 0.01f) Modifier.border(BorderStroke(2.dp, borderColor), CircleShape)
+                if (borderColor.alpha > 0.01f) Modifier.border(BorderStroke(1.dp, borderColor), CircleShape)
                 else Modifier
             )
             .onFocusChanged { isFocused = it.isFocused }
@@ -542,7 +546,7 @@ private fun TvGhostIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = tint,
             modifier = Modifier.size((sizeDp * 0.50f).dp)
         )
     }
@@ -564,15 +568,19 @@ private fun TvGhostActionPill(
     )
     val bg by animateColorAsState(
         targetValue = when {
-            isFocused -> Color.White.copy(alpha = 0.22f)
-            active -> Color.White.copy(alpha = 0.14f)
-            else -> Color.Transparent
+            isFocused -> Color(0xFFF2F2F0)
+            active -> Color.Black.copy(alpha = 0.68f)
+            else -> Color.Black.copy(alpha = 0.46f)
         },
         animationSpec = ZoetMotion.colorTween(110),
         label = "ghostPillBg"
     )
     val fg by animateColorAsState(
-        targetValue = if (isFocused || active) Color.White else Color.White.copy(alpha = 0.80f),
+        targetValue = when {
+            isFocused -> Color(0xFF050505)
+            active -> Color(0xFFF2F2F0)
+            else -> Color(0xFFF2F2F0).copy(alpha = 0.88f)
+        },
         animationSpec = ZoetMotion.colorTween(110),
         label = "ghostPillFg"
     )
@@ -589,8 +597,10 @@ private fun TvGhostActionPill(
             .clip(shape)
             .background(bg)
             .then(
-                if (isFocused) Modifier.border(BorderStroke(1.75.dp, Color.White), shape)
-                else Modifier
+                if (!isFocused) Modifier.border(
+                    BorderStroke(1.dp, Color.White.copy(alpha = if (active) 0.28f else 0.14f)),
+                    shape
+                ) else Modifier
             )
             .onFocusChanged { isFocused = it.isFocused }
             .clickable(onClick = onClick)
@@ -606,7 +616,7 @@ private fun TvGhostActionPill(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Rtl),
             color = fg,
-            fontWeight = if (isFocused || active) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (isFocused || active) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1
         )
     }
@@ -871,6 +881,7 @@ fun PlayerOptionsSheet(
     val tabFocusRequesters = remember(tabs.size) { tabs.map { FocusRequester() } }
 
     LaunchedEffect(Unit) {
+        delay(30)
         runCatching { tabFocusRequesters[tabIndex].requestFocus() }
     }
 
@@ -1126,6 +1137,7 @@ fun EpisodesSelectionSheet(
     val selectedFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
+        delay(30)
         runCatching { selectedFocus.requestFocus() }
     }
 
@@ -1170,9 +1182,9 @@ fun EpisodesSelectionSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(episodes, key = { "sheet_ep:${it.url}" }, contentType = { "ep" }) { ep ->
+                    itemsIndexed(episodes, key = { _, it -> "sheet_ep:${it.url}" }, contentType = { _, _ -> "ep" }) { idx, ep ->
                         val isCurrent = ep.number == currentEpisodeNumber
-                        val rowMod = if (isCurrent) Modifier.focusRequester(selectedFocus) else Modifier
+                        val rowMod = if (idx == currentIndex) Modifier.focusRequester(selectedFocus) else Modifier
                         val label = ZoetBidi.formatEpisodeLabel(
                             number = ep.number,
                             title = ep.title,

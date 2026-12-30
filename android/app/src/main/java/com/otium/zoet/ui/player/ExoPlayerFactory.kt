@@ -65,6 +65,7 @@ object ExoPlayerFactory {
             .build()
     }
 
+    @OptIn(UnstableApi::class)
     fun attachLoudnessEnhancer(audioSessionId: Int, targetGainMb: Int = 600): LoudnessEnhancer? {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return null
         return runCatching {

@@ -43,8 +43,8 @@ object SubtitleController {
             return if (isTv) 0.34f else 0.25f
         }
         val base = when {
-            isTv && resizeModeIndex == 1 -> 0.16f
-            isTv -> 0.13f
+            isTv && resizeModeIndex == 1 -> 0.18f
+            isTv -> 0.15f
             resizeModeIndex == 1 -> 0.16f
             else -> 0.13f
         }

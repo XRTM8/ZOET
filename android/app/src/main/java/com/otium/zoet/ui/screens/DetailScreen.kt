@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -72,6 +73,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.delay
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.data.EpisodeItem
 import com.otium.zoet.ui.DetailUiState
@@ -108,12 +111,14 @@ fun DetailScreen(
     onSelectSimilar: (CatalogueItem) -> Unit = {}
 ) {
     val item = state.item ?: return
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val playFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     BackHandler(onBack = onBack)
 
     LaunchedEffect(state.isLoading, state.error, item.url) {
+        delay(45)
         if (!state.isLoading && state.error == null) {
             runCatching { playFocus.requestFocus() }
         } else if (!state.isLoading && state.error != null) {
@@ -122,6 +127,20 @@ fun DetailScreen(
     }
 
     val backdropUrl = state.detail?.poster?.ifEmpty { item.poster } ?: item.poster
+    val backdropRequest = remember(backdropUrl) {
+        ImageRequest.Builder(context)
+            .data(backdropUrl)
+            .size(640, 360)
+            .crossfade(false)
+            .build()
+    }
+    val heroPosterRequest = remember(backdropUrl) {
+        ImageRequest.Builder(context)
+            .data(backdropUrl)
+            .size(380, 570)
+            .crossfade(false)
+            .build()
+    }
 
     Box(
         modifier = Modifier
@@ -131,13 +150,13 @@ fun DetailScreen(
         // Ambient cinema backdrop wash fading smoothly into Neutral Obsidian
         if (backdropUrl.isNotBlank()) {
             AsyncImage(
-                model = backdropUrl,
+                model = backdropRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(460.dp)
-                    .alpha(0.28f)
+                    .alpha(0.26f)
             )
             Box(
                 modifier = Modifier
@@ -266,7 +285,7 @@ fun DetailScreen(
                                 verticalAlignment = Alignment.Top
                             ) {
                                 AsyncImage(
-                                    model = backdropUrl,
+                                    model = heroPosterRequest,
                                     contentDescription = displayTitle,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -274,7 +293,7 @@ fun DetailScreen(
                                         .aspectRatio(2f / 3f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(ZoetSurfaceVariant)
-                                        .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)), RoundedCornerShape(14.dp))
+                                        .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)), RoundedCornerShape(14.dp))
                                 )
 
                                 Column(
@@ -328,8 +347,7 @@ fun DetailScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(10.dp))
-                                                        .background(Color.White.copy(alpha = 0.06f))
-                                                        .border(BorderStroke(1.dp, ZoetHairline), RoundedCornerShape(10.dp))
+                                                        .background(Color.White.copy(alpha = 0.07f))
                                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                                 ) {
                                                     Text(
@@ -664,6 +682,7 @@ private fun SimilarPosterCard(
     item: CatalogueItem,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.05f else 1f,
@@ -671,11 +690,18 @@ private fun SimilarPosterCard(
         label = "similarScale"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else ZoetHairline,
+        targetValue = if (isFocused) Color(0xFFF2F2F0) else ZoetHairline,
         animationSpec = ZoetMotion.colorTween(110),
         label = "similarBorder"
     )
-    val shape = RoundedCornerShape(11.dp)
+    val shape = remember { RoundedCornerShape(11.dp) }
+    val posterRequest = remember(item.poster) {
+        ImageRequest.Builder(context)
+            .data(item.poster)
+            .size(240, 360)
+            .crossfade(false)
+            .build()
+    }
 
     Column(
         modifier = Modifier
@@ -697,7 +723,7 @@ private fun SimilarPosterCard(
                 .border(BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor), shape)
         ) {
             AsyncImage(
-                model = item.poster,
+                model = posterRequest,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -76,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -85,6 +87,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -136,6 +144,8 @@ fun SearchScreen(
     onItemClick: (CatalogueItem) -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
+    val categoryBackFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val resultsGridState = rememberLazyGridState()
     val categoryGridState = rememberLazyGridState()
@@ -147,6 +157,14 @@ fun SearchScreen(
     // Back inside a browsed category pops back to category cards instead of leaving Search
     BackHandler(enabled = browsingCategory) {
         onClearCategory()
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(browsingCategory, activeCategory?.id) {
+        if (browsingCategory) {
+            delay(50)
+            runCatching { categoryBackFocus.requestFocus() }
+        }
     }
 
     val dedupedRecents = remember(recentSearches) {
@@ -198,8 +216,9 @@ fun SearchScreen(
     LaunchedEffect(focusRequestTrigger) {
         if (focusRequestTrigger > 0) {
             delay(80)
+            // Focus the search bar without forcing the TV IME keyboard open immediately;
+            // user can press OK/Enter to type or Down to browse categories right away.
             runCatching { focusRequester.requestFocus() }
-            keyboardController?.show()
             onFocusRequestConsumed()
         }
     }
@@ -277,6 +296,22 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 14.dp)
                 .focusRequester(focusRequester)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown) {
+                        when (event.key) {
+                            Key.DirectionDown -> {
+                                keyboardController?.hide()
+                                focusManager.moveFocus(FocusDirection.Down)
+                                true
+                            }
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                keyboardController?.show()
+                                false
+                            }
+                            else -> false
+                        }
+                    } else false
+                }
         )
 
         if (dedupedRecents.isNotEmpty() && state.query.isBlank() && !browsingCategory && !state.isLoading) {
@@ -343,11 +378,15 @@ fun SearchScreen(
                             shape = CircleShape,
                             modifier = Modifier
                                 .size(38.dp)
+                                .focusRequester(categoryBackFocus)
                                 .tvFocusableItem(
                                     shape = CircleShape,
                                     focusedScale = 1.08f,
                                     unfocusedBorderColor = ZoetBorder,
-                                    onClick = onClearCategory
+                                    onClick = {
+                                        onClearCategory()
+                                        runCatching { focusRequester.requestFocus() }
+                                    }
                                 )
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -428,7 +467,7 @@ fun SearchScreen(
                     else -> {
                         LazyVerticalGrid(
                             state = categoryGridState,
-                            columns = GridCells.Adaptive(minSize = 165.dp),
+                            columns = GridCells.Fixed(5),
                             contentPadding = PaddingValues(
                                 start = 24.dp,
                                 end = 24.dp,
@@ -618,7 +657,7 @@ fun SearchScreen(
             else -> {
                 LazyVerticalGrid(
                     state = resultsGridState,
-                    columns = GridCells.Adaptive(minSize = 165.dp),
+                    columns = GridCells.Fixed(5),
                     contentPadding = PaddingValues(
                         start = 24.dp,
                         end = 24.dp,
@@ -708,23 +747,7 @@ private fun TvMinimalPatternCategoryCard(
     category: CategoryItem,
     onClick: () -> Unit
 ) {
-    val seed = remember(category.id, category.name) {
-        (category.id.toIntOrNull() ?: category.name.hashCode()).let { abs(it) }
-    }
-    val accentTint = remember(seed) {
-        val palette = listOf(
-            Color(0xFF1F1417),
-            Color(0xFF131922),
-            Color(0xFF111C1E),
-            Color(0xFF181421),
-            Color(0xFF1E1912),
-            Color(0xFF131B15),
-            Color(0xFF151621)
-        )
-        palette[seed % palette.size]
-    }
-    val patternType = seed % 4
-    val shape = RoundedCornerShape(16.dp)
+    val shape = remember { RoundedCornerShape(16.dp) }
     var isFocused by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
@@ -733,7 +756,7 @@ private fun TvMinimalPatternCategoryCard(
         label = "categoryScale"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else Color.White.copy(alpha = 0.08f),
+        targetValue = if (isFocused) Color(0xFFF2F2F0) else Color.White.copy(alpha = 0.08f),
         animationSpec = ZoetMotion.colorTween(110),
         label = "categoryBorder"
     )
@@ -742,32 +765,27 @@ private fun TvMinimalPatternCategoryCard(
         modifier = Modifier
             .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
             .fillMaxWidth()
-            .height(88.dp)
+            .height(84.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(shape)
-            .border(BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor), shape)
             .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        if (isFocused) Color(0xFF242424) else Color(0xFF151515),
-                        if (isFocused) Color(0xFF1C1C1C) else Color(0xFF0E0E0E)
-                    )
-                )
+                if (isFocused) Color(0xFF1F1F1F) else Color(0xFF101010)
             )
+            .border(BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor), shape)
             .onFocusChanged { isFocused = it.isFocused }
             .clickable(onClick = onClick)
     ) {
         Icon(
             imageVector = tvCategoryIconForName(category.name),
             contentDescription = null,
-            tint = Color(0xFFC4C4C0).copy(alpha = 0.25f),
+            tint = if (isFocused) Color(0xFFF2F2F0).copy(alpha = 0.75f) else Color(0xFFC4C4C0).copy(alpha = 0.30f),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 18.dp)
-                .size(26.dp)
+                .size(24.dp)
         )
         Text(
             text = category.name,

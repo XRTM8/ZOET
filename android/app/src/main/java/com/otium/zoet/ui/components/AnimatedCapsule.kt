@@ -309,9 +309,8 @@ fun <T> TvSlidingSegmentedCapsule(
     val pillShape = RoundedCornerShape(cornerRadius)
 
     Surface(
-        color = ZoetSurface,
+        color = Color(0xFF0A0A0A),
         shape = outerShape,
-        border = BorderStroke(1.dp, ZoetBorder),
         modifier = modifier
     ) {
         Row(
@@ -383,8 +382,10 @@ fun <T> TvSlidingSegmentedCapsule(
                             }
                         )
                         .background(
-                            if (isFocused && !isSelected) ZoetSurfaceVariant.copy(alpha = 0.75f)
-                            else Color.Transparent
+                            when {
+                                isFocused && !isSelected -> Color(0xFF222222)
+                                else -> Color.Transparent
+                            }
                         )
                         .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
                         .onFocusChanged { isFocused = it.isFocused }

@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.ui.theme.ZoetBorderStrong
 import com.otium.zoet.ui.theme.ZoetHairline
@@ -89,8 +91,16 @@ fun QuickActionSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (item.poster.isNotBlank()) {
+                        val context = LocalContext.current
+                        val posterReq = remember(item.poster) {
+                            ImageRequest.Builder(context)
+                                .data(item.poster)
+                                .size(120, 180)
+                                .crossfade(false)
+                                .build()
+                        }
                         AsyncImage(
-                            model = item.poster,
+                            model = posterReq,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -98,7 +108,6 @@ fun QuickActionSheet(
                                 .aspectRatio(2f / 3f)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(ZoetSurfaceRaised)
-                                .border(BorderStroke(1.dp, ZoetHairline), RoundedCornerShape(8.dp))
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {

@@ -33,10 +33,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -163,6 +165,7 @@ fun PlayerScreen(
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var bufferedPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var playerSubtreeHasFocus by remember { mutableStateOf(false) }
 
     val anySheetOpen = optionsSheetTab != null || showEpisodesSheet
 
@@ -240,13 +243,54 @@ fun PlayerScreen(
         runCatching { exoPlayer.setPlaybackSpeed(playbackSpeed) }
     }
 
-    // Focus center Play/Pause when HUD opens, and root box when HUD hides
-    LaunchedEffect(controlsVisible, anySheetOpen) {
-        if (!anySheetOpen) {
-            delay(40)
-            runCatching {
-                if (controlsVisible) playFocusRequester.requestFocus()
-                else rootFocusRequester.requestFocus()
+    // Guarantee focus on frame 0 so the very first remote key press is ALWAYS received.
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { rootFocusRequester.requestFocus() }
+    }
+
+    // Focus retry button if playback fails; otherwise focus center Play/Pause when composed,
+    // falling back to rootFocusRequester whenever transport controls are hidden, loading, or buffering.
+    val showErrorUi = !isLoading && ((error != null && streams.isEmpty()) || playbackFailed)
+    LaunchedEffect(controlsVisible, anySheetOpen, isLoading, isBufferingState, showErrorUi) {
+        if (anySheetOpen) return@LaunchedEffect
+        // Immediately anchor focus on root so keys during transitions are never dropped.
+        if (!controlsVisible || isLoading || isBufferingState) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+        withFrameNanos { }
+        delay(40)
+        when {
+            showErrorUi -> {
+                val ok = runCatching { retryFocusRequester.requestFocus(); true }.getOrDefault(false)
+                if (!ok) runCatching { rootFocusRequester.requestFocus() }
+            }
+            controlsVisible && !isLoading && !isBufferingState -> {
+                var ok = false
+                repeat(4) {
+                    if (!ok) {
+                        ok = runCatching { playFocusRequester.requestFocus(); true }.getOrDefault(false)
+                        if (!ok) delay(45)
+                    }
+                }
+                if (!ok) runCatching { rootFocusRequester.requestFocus() }
+            }
+            else -> runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
+    // Safety net: if focus ever drops out of the player subtree (e.g. a disappearing overlay), reclaim it.
+    LaunchedEffect(playerSubtreeHasFocus, anySheetOpen, controlsVisible, isLoading, isBufferingState, showErrorUi) {
+        if (!anySheetOpen && !playerSubtreeHasFocus) {
+            delay(80)
+            if (!anySheetOpen && !playerSubtreeHasFocus) {
+                val focused = when {
+                    showErrorUi -> runCatching { retryFocusRequester.requestFocus(); true }.getOrDefault(false)
+                    controlsVisible && !isLoading && !isBufferingState ->
+                        runCatching { playFocusRequester.requestFocus(); true }.getOrDefault(false)
+                    else -> false
+                }
+                if (!focused) runCatching { rootFocusRequester.requestFocus() }
             }
         }
     }
@@ -256,14 +300,6 @@ fun PlayerScreen(
         if (controlsVisible && isPlayingState && !anySheetOpen) {
             delay(4500)
             controlsVisible = false
-        }
-    }
-
-    // Focus retry button if playback fails
-    val showErrorUi = !isLoading && ((error != null && streams.isEmpty()) || playbackFailed)
-    LaunchedEffect(showErrorUi) {
-        if (showErrorUi) {
-            runCatching { retryFocusRequester.requestFocus() }
         }
     }
 
@@ -485,13 +521,31 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(rootFocusRequester)
+            .onFocusChanged { playerSubtreeHasFocus = it.hasFocus }
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 hudTouchNonce += 1
+                val centerControlsMounted = controlsVisible && !isLoading && !isBufferingState && !showErrorUi
                 when (event.key) {
                     Key.MediaPlayPause, Key.Spacebar -> {
                         togglePlayPause()
+                        controlsVisible = true
+                        true
+                    }
+                    Key.MediaPlay -> {
+                        if (!exoPlayer.isPlaying) {
+                            exoPlayer.play()
+                            showHint("تشغيل")
+                        }
+                        controlsVisible = true
+                        true
+                    }
+                    Key.MediaPause -> {
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                            showHint("إيقاف مؤقت")
+                        }
                         controlsVisible = true
                         true
                     }
@@ -532,22 +586,29 @@ fun PlayerScreen(
                             true
                         } else false
                     }
+                    Key.Info -> {
+                        controlsVisible = !controlsVisible
+                        true
+                    }
                     Key.DirectionRight -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible || (!centerControlsMounted && !showErrorUi)) {
                             seekBy(10_000L, accelerate = true)
                             true
                         } else false
                     }
                     Key.DirectionLeft -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible || (!centerControlsMounted && !showErrorUi)) {
                             seekBy(-10_000L, accelerate = true)
                             true
                         } else false
                     }
-                    Key.DirectionCenter, Key.Enter -> {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         if (!controlsVisible) {
                             togglePlayPause()
                             controlsVisible = true
+                            true
+                        } else if (!centerControlsMounted && !showErrorUi) {
+                            togglePlayPause()
                             true
                         } else false
                     }

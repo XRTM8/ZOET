@@ -27,10 +27,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
@@ -52,12 +54,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.otium.zoet.data.CatalogueItem
 import com.otium.zoet.data.HistoryEntry
 import com.otium.zoet.ui.HomeUiState
@@ -91,6 +95,10 @@ fun HomeScreen(
     history: List<HistoryEntry>,
     favourites: List<CatalogueItem>,
     gridState: LazyGridState,
+    requestInitialFocus: Boolean = false,
+    restoreFocusUrl: String? = null,
+    onInitialFocusConsumed: () -> Unit = {},
+    onRestoreFocusConsumed: () -> Unit = {},
     onSwitchKind: (String) -> Unit,
     onSelectSort: (String) -> Unit = {},
     onSelectGenre: (String) -> Unit = {},
@@ -103,7 +111,12 @@ fun HomeScreen(
 ) {
     val scope = rememberCoroutineScope()
     val retryFocus = remember { FocusRequester() }
+    val firstResumeFocus = remember { FocusRequester() }
+    val firstPosterFocus = remember { FocusRequester() }
+    val restorePosterFocus = remember { FocusRequester() }
+    val sortTriggerFocus = remember { FocusRequester() }
     var quickActionItem by remember { mutableStateOf<Pair<CatalogueItem, Boolean>?>(null) }
+    val recentHistory = remember(history) { history.take(4) }
 
     val shouldLoadMore by remember(state.items.size, state.hasNext, state.isAppending, state.error) {
         derivedStateOf {
@@ -131,6 +144,42 @@ fun HomeScreen(
     LaunchedEffect(hasEmptyError) {
         if (hasEmptyError) {
             runCatching { retryFocus.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(requestInitialFocus, state.isLoading, state.items.isNotEmpty(), recentHistory.isNotEmpty()) {
+        if (requestInitialFocus && !state.isLoading && state.items.isNotEmpty()) {
+            delay(60)
+            val ok = if (recentHistory.isNotEmpty()) {
+                runCatching { firstResumeFocus.requestFocus(); true }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (!ok) {
+                runCatching { firstPosterFocus.requestFocus() }
+            }
+            onInitialFocusConsumed()
+        }
+    }
+
+    LaunchedEffect(restoreFocusUrl, state.items.isNotEmpty()) {
+        if (restoreFocusUrl != null && !state.isLoading) {
+            delay(70)
+            val inResume = recentHistory.firstOrNull()?.url == restoreFocusUrl
+            val restored = when {
+                inResume -> runCatching { firstResumeFocus.requestFocus(); true }.getOrDefault(false)
+                state.items.any { it.url == restoreFocusUrl } ->
+                    runCatching { restorePosterFocus.requestFocus(); true }.getOrDefault(false)
+                else -> false
+            }
+            if (!restored) {
+                if (recentHistory.isNotEmpty()) {
+                    runCatching { firstResumeFocus.requestFocus() }
+                } else {
+                    runCatching { firstPosterFocus.requestFocus() }
+                }
+            }
+            onRestoreFocusConsumed()
         }
     }
 
@@ -164,54 +213,118 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box {
+                        val selectedSortFocus = remember { FocusRequester() }
+                        LaunchedEffect(sortMenuExpanded) {
+                            if (sortMenuExpanded) {
+                                delay(40)
+                                runCatching { selectedSortFocus.requestFocus() }
+                            }
+                        }
                         Surface(
                             color = ZoetSurface,
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.tvFocusableItem(
-                                shape = RoundedCornerShape(18.dp),
-                                focusedScale = 1.04f,
-                                unfocusedBorderColor = ZoetBorder,
-                                onClick = { sortMenuExpanded = true }
-                            )
+                            modifier = Modifier
+                                .focusRequester(sortTriggerFocus)
+                                .tvFocusableItem(
+                                    shape = RoundedCornerShape(18.dp),
+                                    focusedScale = 1.04f,
+                                    unfocusedBorderColor = ZoetBorder,
+                                    onClick = { sortMenuExpanded = true }
+                                )
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = "$currentSortLabel ▾",
+                                    text = currentSortLabel,
                                     style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Rtl),
                                     color = Color(0xFFF2F2F0)
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = ZoetTextSecondary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
                         androidx.compose.material3.DropdownMenu(
                             expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = Color(0xFF141414),
-                            border = BorderStroke(1.dp, Color(0xFF282828)),
-                            modifier = Modifier.width(168.dp)
+                            onDismissRequest = {
+                                sortMenuExpanded = false
+                                scope.launch {
+                                    delay(30)
+                                    runCatching { sortTriggerFocus.requestFocus() }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            containerColor = Color(0xFF0E0E0E),
+                            border = BorderStroke(1.dp, Color(0xFF262626)),
+                            modifier = Modifier.width(174.dp)
                         ) {
-                            HOME_SORTS.forEach { (code, label) ->
-                                val active = code == state.selectedSort
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                HOME_SORTS.forEach { (code, label) ->
+                                    val active = code == state.selectedSort
+                                    var rowFocused by remember { mutableStateOf(false) }
+                                    val itemShape = RoundedCornerShape(10.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (active) Modifier.focusRequester(selectedSortFocus) else Modifier)
+                                            .clip(itemShape)
+                                            .background(
+                                                when {
+                                                    rowFocused -> Color(0xFFF2F2F0)
+                                                    active -> Color(0xFF1F1F1F)
+                                                    else -> Color.Transparent
+                                                }
+                                            )
+                                            .tvFocusableItem(
+                                                shape = itemShape,
+                                                focusedScale = 1.02f,
+                                                focusedBorderColor = Color.Transparent,
+                                                onFocusedChanged = { rowFocused = it },
+                                                onClick = {
+                                                    sortMenuExpanded = false
+                                                    onSelectSort(code)
+                                                    scope.launch {
+                                                        delay(40)
+                                                        runCatching { sortTriggerFocus.requestFocus() }
+                                                    }
+                                                }
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        if (active) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = if (rowFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        } else {
+                                            Spacer(modifier = Modifier.size(16.dp))
+                                        }
                                         Text(
-                                            text = if (active) "$label  ✓" else label,
+                                            text = label,
                                             style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Rtl),
-                                            color = if (active) Color(0xFFF2F2F0) else Color(0xFFC4C4C0),
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                                            modifier = Modifier.fillMaxWidth()
+                                            color = when {
+                                                rowFocused -> Color(0xFF050505)
+                                                active -> Color(0xFFF2F2F0)
+                                                else -> Color(0xFFC4C4C0)
+                                            },
+                                            fontWeight = if (active || rowFocused) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
                                         )
-                                    },
-                                    onClick = {
-                                        sortMenuExpanded = false
-                                        onSelectSort(code)
                                     }
-                                )
+                                }
                             }
                         }
                     }
@@ -310,7 +423,6 @@ fun HomeScreen(
                         }
                     }
                     else -> {
-                        val recentHistory = remember(history) { history.take(4) }
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Fixed(5),
@@ -339,6 +451,7 @@ fun HomeScreen(
                                             val latest = recentHistory.first()
                                             ResumeWatchPill(
                                                 entry = latest,
+                                                modifier = Modifier.focusRequester(firstResumeFocus),
                                                 onClick = { onResumeHistory(latest) },
                                                 onLongClick = {
                                                     quickActionItem = CatalogueItem(
@@ -352,14 +465,14 @@ fun HomeScreen(
                                             )
                                         } else {
                                             LazyRow(
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                items(
+                                                itemsIndexed(
                                                     recentHistory,
-                                                    key = { "resume:${it.url}" },
-                                                    contentType = { "resume_pill" }
-                                                ) { entry ->
+                                                    key = { _, it -> "resume:${it.url}" },
+                                                    contentType = { _, _ -> "resume_pill" }
+                                                ) { idx, entry ->
                                                     ResumeWatchPill(
                                                         entry = entry,
                                                         onClick = { onResumeHistory(entry) },
@@ -372,7 +485,9 @@ fun HomeScreen(
                                                                 kind = entry.kind
                                                             ) to true
                                                         },
-                                                        modifier = Modifier.width(310.dp)
+                                                        modifier = Modifier
+                                                            .width(326.dp)
+                                                            .then(if (idx == 0) Modifier.focusRequester(firstResumeFocus) else Modifier)
                                                     )
                                                 }
                                             }
@@ -381,13 +496,20 @@ fun HomeScreen(
                                 }
                             }
 
-                            items(
+                            itemsIndexed(
                                 items = state.items,
-                                key = { it.url },
-                                contentType = { "poster" }
-                            ) { item ->
+                                key = { _, it -> it.url },
+                                contentType = { _, _ -> "poster" }
+                            ) { idx, item ->
+                                val isRestoreTarget = restoreFocusUrl != null && item.url == restoreFocusUrl
+                                val cardMod = when {
+                                    isRestoreTarget -> Modifier.focusRequester(restorePosterFocus)
+                                    idx == 0 -> Modifier.focusRequester(firstPosterFocus)
+                                    else -> Modifier
+                                }
                                 PosterCard(
                                     item = item,
+                                    modifier = cardMod,
                                     onClick = { onItemClick(item) },
                                     onLongClick = { quickActionItem = item to false }
                                 )

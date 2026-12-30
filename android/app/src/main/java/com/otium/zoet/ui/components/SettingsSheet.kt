@@ -167,9 +167,9 @@ fun SettingsSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            color = ZoetSurface,
+            color = Color(0xFF0A0A0A),
             shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, ZoetBorderStrong),
+            border = BorderStroke(1.dp, Color(0xFF242424)),
             modifier = Modifier
                 .widthIn(max = 1040.dp)
                 .fillMaxWidth(0.92f)
@@ -188,18 +188,35 @@ fun SettingsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "الإعدادات",
-                        style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Rtl),
-                        color = Color.White
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "الإعدادات",
+                            style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Rtl),
+                            color = Color(0xFFF2F2F0)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF1A1A1A))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = Color(0xFF9A9A9A)
+                            )
+                        }
+                    }
                     Surface(
-                        color = ZoetSurfaceRaised,
+                        color = Color(0xFF161616),
                         shape = RoundedCornerShape(18.dp),
                         modifier = Modifier.tvFocusableItem(
                             shape = RoundedCornerShape(18.dp),
                             focusedScale = 1.05f,
-                            unfocusedBorderColor = ZoetBorder,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
                             onClick = onDismiss
                         )
                     ) {
@@ -235,9 +252,8 @@ fun SettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
-                            color = ZoetSurfaceRaised,
+                            color = Color(0xFF121212),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, ZoetHairline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column {
@@ -250,7 +266,7 @@ fun SettingsSheet(
                                             .onFailure { statusMessage = "مدير الملفات غير متوفر على هذا التلفاز" }
                                     }
                                 )
-                                HorizontalDivider(color = ZoetBorder)
+                                HorizontalDivider(color = Color(0xFF1E1E1E))
                                 SettingsRow(
                                     icon = Icons.Default.Download,
                                     title = "استعادة نسخة احتياطية",
@@ -260,7 +276,7 @@ fun SettingsSheet(
                                             .onFailure { statusMessage = "مدير الملفات غير متوفر على هذا التلفاز" }
                                     }
                                 )
-                                HorizontalDivider(color = ZoetBorder)
+                                HorizontalDivider(color = Color(0xFF1E1E1E))
                                 SettingsRow(
                                     icon = Icons.Default.CleaningServices,
                                     title = "تنظيف الكاش",
@@ -272,7 +288,7 @@ fun SettingsSheet(
                                     }
                                 )
                                 if (hasHistory) {
-                                    HorizontalDivider(color = ZoetBorder)
+                                    HorizontalDivider(color = Color(0xFF1E1E1E))
                                     SettingsRow(
                                         icon = Icons.Default.DeleteOutline,
                                         title = if (confirmClearHistory) "اضغط مجدداً لتأكيد المسح" else "مسح سجل المشاهدة",
@@ -302,7 +318,7 @@ fun SettingsSheet(
                                 val crash = lastCrash
                                 if (crash != null) {
                                     var showDiagnostics by remember { mutableStateOf(false) }
-                                    HorizontalDivider(color = ZoetBorder)
+                                    HorizontalDivider(color = Color(0xFF1E1E1E))
                                     SettingsRow(
                                         icon = Icons.Default.BugReport,
                                         title = "تشخيص المشاكل",
@@ -349,13 +365,12 @@ fun SettingsSheet(
                         modifier = Modifier.weight(1.15f),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Update card
+                        // Update card — calm tonal panel (no nested wireframe border)
                         Surface(
-                    color = ZoetSurfaceRaised,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, ZoetHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                            color = Color(0xFF121212),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -454,6 +469,7 @@ fun SettingsSheet(
                                     val mb = availableUpdate.sizeBytes / (1024.0 * 1024.0)
                                     " (${String.format(Locale.US, "%.1f", mb)} MB)"
                                 } else ""
+                                var installFocused by remember { mutableStateOf(false) }
                                 Button(
                                     onClick = {
                                         statusMessage = null
@@ -465,13 +481,17 @@ fun SettingsSheet(
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color.White,
-                                        contentColor = Color.Black
+                                        containerColor = if (installFocused) Color(0xFFF2F2F0) else Color(0xFF262626),
+                                        contentColor = if (installFocused) Color(0xFF050505) else Color(0xFFF2F2F0)
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .focusRequester(primaryFocus)
-                                        .tvFocusRing(shape = RoundedCornerShape(14.dp), darkGapRing = true)
+                                        .tvFocusRing(
+                                            shape = RoundedCornerShape(14.dp),
+                                            focusedBorderColor = Color(0xFFF2F2F0),
+                                            onFocusedChanged = { installFocused = it }
+                                        )
                                 ) {
                                     Text("تنزيل وتثبيت$sizeLabel", fontWeight = FontWeight.Bold)
                                 }
@@ -484,6 +504,7 @@ fun SettingsSheet(
                                 }
                             }
                         } else {
+                            var checkFocused by remember { mutableStateOf(false) }
                             Button(
                                 onClick = {
                                     isChecking = true
@@ -506,19 +527,26 @@ fun SettingsSheet(
                                 enabled = !isChecking,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White,
-                                    contentColor = Color.Black
+                                    containerColor = if (checkFocused) Color(0xFFF2F2F0) else Color(0xFF202020),
+                                    contentColor = if (checkFocused) Color(0xFF050505) else Color(0xFFF2F2F0),
+                                    disabledContainerColor = Color(0xFF1A1A1A),
+                                    disabledContentColor = Color(0xFF9A9A9A)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(primaryFocus)
-                                    .tvFocusRing(shape = RoundedCornerShape(14.dp), darkGapRing = true)
+                                    .tvFocusRing(
+                                        shape = RoundedCornerShape(14.dp),
+                                        focusedScale = 1.025f,
+                                        focusedBorderColor = Color(0xFFF2F2F0),
+                                        onFocusedChanged = { checkFocused = it }
+                                    )
                             ) {
                                 if (isChecking) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
-                                        color = Color.Black
+                                        color = if (checkFocused) Color(0xFF050505) else Color(0xFFF2F2F0)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("جاري الفحص...", fontWeight = FontWeight.SemiBold)
@@ -530,11 +558,10 @@ fun SettingsSheet(
                     }
                 }
 
-                // Playback preferences with animated sliding capsule selectors
+                // Playback preferences with animated sliding capsule selectors (calm tonal surface)
                 Surface(
-                    color = ZoetSurfaceRaised,
+                    color = Color(0xFF121212),
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, ZoetHairline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
