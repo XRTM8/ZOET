@@ -587,6 +587,10 @@ class ZoetViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearRecentSearches() {
+        viewModelScope.launch { store.clearRecentSearches() }
+    }
+
     fun loadMoreSearch() {
         val current = _searchState.value
         if (current.isLoading || current.isAppending || !current.hasNext || current.query.isBlank()) return

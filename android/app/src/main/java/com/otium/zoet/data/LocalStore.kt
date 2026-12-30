@@ -220,6 +220,12 @@ class LocalStore(private val context: Context) {
         }
     }
 
+    suspend fun clearRecentSearches() {
+        safeEdit { prefs ->
+            prefs.remove(recentSearchesKey)
+        }
+    }
+
     suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             val backup = ZoetBackup(
