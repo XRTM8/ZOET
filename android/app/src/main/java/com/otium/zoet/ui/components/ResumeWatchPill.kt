@@ -3,6 +3,7 @@ package com.otium.zoet.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -111,14 +112,19 @@ fun ResumeWatchPill(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.White)
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.28f),
+                                CircleShape
+                            )
                     ) {
                         Icon(
                             Icons.Default.PlayArrow,
                             contentDescription = "متابعة",
-                            tint = Color.Black,
+                            tint = Color(0xFFF2F2F0),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -169,14 +175,14 @@ fun ResumeWatchPill(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(2.5.dp)
                         .background(Color.White.copy(alpha = 0.10f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(animatedProgress)
-                            .height(3.dp)
-                            .background(Color.White)
+                            .height(2.5.dp)
+                            .background(Color(0xFFE0B45B))
                     )
                 }
             }
