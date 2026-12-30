@@ -189,17 +189,22 @@ fun HomeScreen(
                         androidx.compose.material3.DropdownMenu(
                             expanded = sortMenuExpanded,
                             onDismissRequest = { sortMenuExpanded = false },
-                            modifier = Modifier.background(ZoetSurfaceRaised)
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = Color(0xFF141414),
+                            border = BorderStroke(1.dp, Color(0xFF282828)),
+                            modifier = Modifier.width(168.dp)
                         ) {
                             HOME_SORTS.forEach { (code, label) ->
                                 val active = code == state.selectedSort
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = if (active) "✓  $label" else label,
+                                            text = if (active) "$label  ✓" else label,
                                             style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Rtl),
                                             color = if (active) Color(0xFF5FA69B) else Color(0xFFF2F2F0),
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     },
                                     onClick = {
