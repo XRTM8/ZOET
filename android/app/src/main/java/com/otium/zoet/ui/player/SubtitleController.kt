@@ -40,16 +40,16 @@ object SubtitleController {
         controlsVisible: Boolean = false
     ): Float {
         if (controlsVisible) {
-            return if (isTv) 0.32f else 0.22f
+            return if (isTv) 0.34f else 0.25f
         }
         val base = when {
-            isTv && resizeModeIndex == 1 -> 0.13f
-            isTv -> 0.10f
-            resizeModeIndex == 1 -> 0.12f
-            else -> 0.09f
+            isTv && resizeModeIndex == 1 -> 0.16f
+            isTv -> 0.13f
+            resizeModeIndex == 1 -> 0.16f
+            else -> 0.13f
         }
-        val lifted = if (positionPreset == 1) base + 0.04f else base
-        return lifted.coerceIn(0.06f, 0.24f)
+        val lifted = if (positionPreset == 1) base + 0.05f else base
+        return lifted.coerceIn(0.10f, 0.28f)
     }
 
     fun formatCueForRtl(raw: String): String {

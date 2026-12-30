@@ -1,8 +1,11 @@
 package com.otium.zoet.ui.player
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -46,6 +49,11 @@ object ExoPlayerFactory {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
+        val wakeMode = if (
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WAKE_LOCK) ==
+            PackageManager.PERMISSION_GRANTED
+        ) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE
+
         return ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
@@ -53,7 +61,7 @@ object ExoPlayerFactory {
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(wakeMode)
             .build()
     }
 

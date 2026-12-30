@@ -41,7 +41,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Gavel
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.Palette
@@ -799,7 +799,7 @@ private fun tvCategoryIconForName(name: String): androidx.compose.ui.graphics.ve
         n.contains("كوميدي") -> androidx.compose.material.icons.Icons.Outlined.SentimentSatisfied
         n.contains("مغامرة") -> androidx.compose.material.icons.Icons.Outlined.Explore
         n.contains("غموض") -> androidx.compose.material.icons.Icons.Outlined.Visibility
-        n.contains("وثائقي") -> androidx.compose.material.icons.Icons.Outlined.MenuBook
+        n.contains("وثائقي") -> androidx.compose.material.icons.Icons.AutoMirrored.Outlined.MenuBook
         n.contains("رسوم") -> androidx.compose.material.icons.Icons.Outlined.Palette
         n.contains("رياضي") -> androidx.compose.material.icons.Icons.Outlined.SportsSoccer
         else -> androidx.compose.material.icons.Icons.Outlined.Movie
